@@ -105,7 +105,12 @@ Any viewer can resolve a decision once through
 `POST /api/projects/tasks/{taskId}/comments/{commentId}/decision` with exactly
 one of `optionId` or `customText`; later attempts return `409 Conflict`. Comment
 responses include `decision` or `null`. Task descriptions and comment bodies
-use the shared WYSIWYG markdown editor. See
+use the shared WYSIWYG markdown editor. With focus in the comment body editor
+or its source textarea, Ctrl+Enter validates the draft and asks "Add this
+comment?" before adding it. Enter or the dialog's Add comment button confirms;
+Cancel, Escape, backdrop dismissal, or panel teardown cancels without sending
+and preserves the draft. Plain Enter remains multiline, while the composer's
+Add comment button submits directly without confirmation. See
 <<_frontend_single_page_application>>.
 
 === Board, search, and suggestions

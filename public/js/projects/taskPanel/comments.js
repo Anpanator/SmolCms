@@ -20,6 +20,7 @@ export function createCommentsController(ctx) {
     let comments = [];
     let commentsElements = null;
     let commentsRequestId = 0;
+    let pendingCommentConfirmation = null;
 
     return {
         createSection,
@@ -29,6 +30,7 @@ export function createCommentsController(ctx) {
 
     function invalidateForClose() {
         commentsRequestId++;
+        pendingCommentConfirmation?.close();
     }
 
     function createSection() {
@@ -249,6 +251,22 @@ export function createCommentsController(ctx) {
         });
         const bodyEditor = attachWysiwygEditor(bodyInput, {
             ariaLabel: 'Comment',
+        });
+        form.addEventListener('keydown', (event) => {
+            if (event.key !== 'Enter' || !event.ctrlKey || event.defaultPrevented) {
+                return;
+            }
+            const target = event.target;
+            const fromBody = target === bodyInput
+                || (target instanceof Node && bodyEditor.surface.contains(target));
+            if (!fromBody) {
+                return;
+            }
+            event.preventDefault();
+            if (event.repeat) {
+                return;
+            }
+            void confirmComment(bodyInput.value, submit);
         });
         form.addEventListener('submit', (event) => {
             event.preventDefault();
@@ -595,25 +613,68 @@ export function createCommentsController(ctx) {
         editEditor.focus();
     }
 
-    async function addComment(value, button) {
-        if (button.disabled) {
-            return;
-        }
+    function readCommentPayload(value) {
         const body = value.trim();
         const {decision, error} = commentsElements?.readDecisionPayload?.()
             ?? {decision: null, error: null};
         if (error !== null) {
-            showMessage(ctx.message, error);
-            return;
+            return {body, decision: null, error};
         }
         if (body === '') {
-            showMessage(ctx.message, 'Enter a comment.');
+            return {body, decision, error: 'Enter a comment.'};
+        }
+        return {body, decision, error: null};
+    }
+
+    async function confirmComment(value, button) {
+        if (pendingCommentConfirmation !== null || button.disabled
+            || !button.isConnected || ctx.lifecycle.closed || ctx.signal.aborted) {
+            return;
+        }
+        const prepared = readCommentPayload(value);
+        if (prepared.error !== null) {
+            showMessage(ctx.message, prepared.error);
+            return;
+        }
+        const dialog = createConfirmDialog({
+            message: 'Add this comment?',
+            confirmLabel: 'Add comment',
+            cancelLabel: 'Cancel',
+        });
+        pendingCommentConfirmation = dialog;
+        button.disabled = true;
+        try {
+            const confirmed = await dialog.result;
+            if (!confirmed || ctx.lifecycle.closed || ctx.signal.aborted) {
+                return;
+            }
+            button.disabled = false;
+            await addComment(prepared.body, button, prepared);
+        } finally {
+            if (pendingCommentConfirmation === dialog) {
+                pendingCommentConfirmation = null;
+            }
+            if (button.isConnected) {
+                button.disabled = false;
+            }
+        }
+    }
+
+    async function addComment(value, button, prepared = null) {
+        if (button.disabled) {
+            return;
+        }
+        const comment = prepared ?? readCommentPayload(value);
+        if (comment.error !== null) {
+            showMessage(ctx.message, comment.error);
             return;
         }
         clearMessage(ctx.message);
         button.disabled = true;
         try {
-            const payload = decision === null ? {body} : {body, decision};
+            const payload = comment.decision === null
+                ? {body: comment.body}
+                : {body: comment.body, decision: comment.decision};
             await postJson(ctx.api.comments(ctx.taskId), payload);
             if (ctx.lifecycle.closed || ctx.signal.aborted) {
                 return;
@@ -622,7 +683,11 @@ export function createCommentsController(ctx) {
                 commentsElements.bodyEditor.setValue('');
             }
             commentsElements?.resetDecisionComposer?.();
-            showMessage(ctx.message, decision === null ? 'Comment added.' : 'Decision comment added.', 'success');
+            showMessage(
+                ctx.message,
+                comment.decision === null ? 'Comment added.' : 'Decision comment added.',
+                'success',
+            );
             await load();
         } catch (error) {
             if (!ctx.lifecycle.closed && !ctx.signal.aborted) {

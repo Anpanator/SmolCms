@@ -7,6 +7,7 @@ import {
     TASK_AUTO_SAVE_DELAY_MS,
 } from '../../public/js/projects/taskPanel.js';
 import {VALIDATION_CONTRACT} from '../../public/js/validationContract.js';
+import {closeAllModals} from '../../public/js/modal.js';
 import {
     assertPostDependenciesTypography,
 } from './fixtures/postDependenciesTypography.js';
@@ -769,6 +770,13 @@ function commentCalls(fetchMock, method = null) {
         }
         return method === null || call.options.method === method;
     });
+}
+
+function setCommentBody(form, value) {
+    const input = form.querySelector('textarea[name="body"]');
+    input.value = value;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    return input;
 }
 
 function commentItemCalls(fetchMock) {
@@ -2917,6 +2925,316 @@ export async function testPanelRendersCommentsAndAddsOne() {
         assertEqual(rendered.length, 2, 'the list should reload with the new comment');
         assertEqual(rendered[1].querySelector('.project-task-comment-body').textContent, 'Second comment');
         assertEqual(panel.element.querySelector('.form-message').textContent, 'Comment added.');
+    } finally {
+        restore();
+    }
+}
+
+export async function testCommentCtrlEnterOpensConfirmationFromBothEditorSurfaces() {
+    const {panel, fetchMock, restore} = await mountPanel((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        return {status: 200, body: taskDetail()};
+    });
+    try {
+        const form = panel.element.querySelector('.project-task-comment-form');
+        const input = form.querySelector('textarea[name="body"]');
+        const surface = form.querySelector('[data-wysiwyg-surface]');
+        setCommentBody(form, 'Plain enter');
+        surface.focus();
+        keyEvent(surface, 'Enter');
+        assertEqual(document.querySelector('.modal-backdrop'), null, 'plain Enter must not open a dialog');
+        assertEqual(commentCalls(fetchMock, 'POST').length, 0, 'plain Enter must not POST');
+
+        setCommentBody(form, '  Keyboard comment  ');
+        surface.focus();
+        const shortcut = keyEvent(surface, 'Enter', {ctrlKey: true});
+        assertTrue(shortcut.defaultPrevented, 'Ctrl+Enter must prevent the editor default action');
+        const dialog = document.querySelector('.modal-backdrop');
+        assertTrue(dialog !== null, 'Ctrl+Enter from the WYSIWYG surface should open a dialog');
+        assertEqual(document.querySelectorAll('.modal-backdrop').length, 1);
+        assertConfirmDialog(dialog, ['Add this comment?'], 'Add comment', 'Cancel');
+        assertEqual(dialog.querySelector('.modal-message').textContent, 'Add this comment?');
+        assertEqual(document.activeElement, dialog, 'the confirmation dialog should receive focus');
+        assertEqual(commentCalls(fetchMock, 'POST').length, 0, 'opening must not POST');
+        assertEqual(input.value, '  Keyboard comment  ', 'opening must preserve the draft');
+
+        keyEvent(surface, 'Enter', {ctrlKey: true, repeat: true});
+        assertEqual(document.querySelectorAll('.modal-backdrop').length, 1,
+            'held-key repeats must not open another dialog');
+        assertEqual(commentCalls(fetchMock, 'POST').length, 0);
+        await dismissOpenDialog(dialog, 'cancel');
+        assertEqual(input.value, '  Keyboard comment  ', 'Cancel must preserve the draft');
+        assertEqual(document.activeElement, surface, 'Cancel must restore editor focus');
+
+        input.focus();
+        const sourceShortcut = keyEvent(input, 'Enter', {ctrlKey: true});
+        assertTrue(sourceShortcut.defaultPrevented, 'the source textarea shortcut must be prevented');
+        const sourceDialog = document.querySelector('.modal-backdrop');
+        assertTrue(sourceDialog !== null, 'Ctrl+Enter from the source textarea should open a dialog');
+        assertEqual(commentCalls(fetchMock, 'POST').length, 0);
+        await dismissOpenDialog(sourceDialog, 'escape');
+        assertEqual(input.value, '  Keyboard comment  ');
+        assertEqual(document.activeElement, input, 'Escape must restore source textarea focus');
+    } finally {
+        restore();
+    }
+}
+
+export async function testCommentCtrlEnterConfirmationSendsDecisionPayloadOnce() {
+    const posts = [];
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            if (options.method === 'POST') {
+                const payload = JSON.parse(options.body);
+                posts.push(payload);
+                return {status: 201, body: taskComment({body: payload.body})};
+            }
+            return {status: 200, body: {comments: []}};
+        }
+        return {status: 200, body: taskDetail()};
+    });
+    try {
+        const form = panel.element.querySelector('.project-task-comment-form');
+        const input = setCommentBody(form, '  Decision question  ');
+        const surface = form.querySelector('[data-wysiwyg-surface]');
+        const toggle = form.querySelector('.project-task-decision-toggle');
+        toggle.checked = true;
+        toggle.dispatchEvent(new Event('change', {bubbles: true}));
+        const optionsRadio = form.querySelector('#project-task-comment-decision-options');
+        optionsRadio.checked = true;
+        optionsRadio.dispatchEvent(new Event('change', {bubbles: true}));
+        const rows = form.querySelectorAll('.project-task-decision-option-row');
+        rows[0].querySelector('.project-task-decision-option-label').value = 'Same';
+        rows[0].querySelector('.project-task-decision-option-text').value = 'First text';
+        form.querySelector('.project-task-decision-option-add').click();
+        const updatedRows = form.querySelectorAll('.project-task-decision-option-row');
+        updatedRows[1].querySelector('.project-task-decision-option-label').value = 'Other';
+        updatedRows[1].querySelector('.project-task-decision-option-text').value = 'Second text';
+        surface.focus();
+        keyEvent(surface, 'Enter', {ctrlKey: true});
+        const dialog = document.querySelector('.modal-backdrop');
+        assertTrue(dialog !== null);
+        assertEqual(posts.length, 0, 'the decision payload must wait for confirmation');
+
+        const repeated = keyEvent(dialog, 'Enter', {repeat: true});
+        assertFalse(repeated.defaultPrevented, 'repeat Enter must be ignored by the dialog');
+        assertTrue(document.body.contains(dialog), 'repeat Enter must not confirm');
+        assertEqual(posts.length, 0);
+        const confirmed = keyEvent(dialog, 'Enter', {ctrlKey: true});
+        assertTrue(confirmed.defaultPrevented, 'a fresh Enter should confirm even with Ctrl held');
+        await settle();
+
+        assertEqual(document.querySelector('.modal-backdrop'), null, 'confirmation should close the dialog');
+        assertEqual(posts.length, 1, 'one confirmation should send exactly one POST');
+        assertDeepEqual(posts[0], {
+            body: 'Decision question',
+            decision: {
+                type: 'options',
+                options: [
+                    {label: 'Same', text: 'First text'},
+                    {label: 'Other', text: 'Second text'},
+                ],
+            },
+        });
+        assertEqual(input.value, '', 'a confirmed success should clear the body');
+        assertFalse(toggle.checked, 'a confirmed success should reset the decision composer');
+        assertEqual(panel.element.querySelector('.form-message').textContent, 'Decision comment added.');
+        assertEqual(commentCalls(fetchMock, 'GET').length, 2, 'a confirmed success should reload comments');
+        assertEqual(document.activeElement, surface, 'closing should restore composer focus');
+
+        keyEvent(dialog, 'Enter');
+        dialog.querySelector('.button--primary').click();
+        await settle();
+        assertEqual(posts.length, 1, 'late or repeated confirmation must not send another POST');
+
+        setCommentBody(form, '  Second comment  ');
+        surface.focus();
+        keyEvent(surface, 'Enter', {ctrlKey: true});
+        const secondDialog = document.querySelector('.modal-backdrop');
+        assertTrue(secondDialog !== null);
+        const confirm = secondDialog.querySelector('.button--primary');
+        confirm.click();
+        confirm.click();
+        await settle();
+        assertEqual(posts.length, 2, 'double-clicking confirmation must send only one additional POST');
+        assertDeepEqual(posts[1], {body: 'Second comment'});
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+    } finally {
+        restore();
+    }
+}
+
+export async function testCommentConfirmationCancellationPreservesDraftAndFocus() {
+    const {panel, fetchMock, restore} = await mountPanel((url) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            return {status: 200, body: {comments: []}};
+        }
+        return {status: 200, body: taskDetail()};
+    });
+    try {
+        const form = panel.element.querySelector('.project-task-comment-form');
+        const surface = form.querySelector('[data-wysiwyg-surface]');
+        const toggle = form.querySelector('.project-task-decision-toggle');
+        for (const method of ['cancel', 'escape', 'backdrop', 'modal teardown']) {
+            const draft = `  Keep ${method}  `;
+            const input = setCommentBody(form, draft);
+            toggle.checked = true;
+            toggle.dispatchEvent(new Event('change', {bubbles: true}));
+            surface.focus();
+            keyEvent(surface, 'Enter', {ctrlKey: true});
+            const dialog = document.querySelector('.modal-backdrop');
+            assertTrue(dialog !== null, `${method} should have a dialog to dismiss`);
+            if (method === 'modal teardown') {
+                closeAllModals();
+                await settle();
+            } else {
+                await dismissOpenDialog(dialog, method);
+            }
+            assertEqual(commentCalls(fetchMock, 'POST').length, 0, `${method} must not POST`);
+            assertEqual(input.value, draft, `${method} must preserve the body draft`);
+            assertTrue(toggle.checked, `${method} must preserve the decision draft`);
+            assertEqual(document.activeElement, surface, `${method} must restore composer focus`);
+        }
+
+        const input = setCommentBody(form, '  Close the panel  ');
+        surface.focus();
+        keyEvent(surface, 'Enter', {ctrlKey: true});
+        const dialog = document.querySelector('.modal-backdrop');
+        assertTrue(dialog !== null);
+        const confirm = dialog.querySelector('.button--primary');
+        panel.cancel();
+        await settle();
+        assertEqual(document.querySelector('.modal-backdrop'), null, 'panel teardown should close its dialog');
+        assertEqual(commentCalls(fetchMock, 'POST').length, 0, 'panel teardown must not POST');
+        confirm.click();
+        await settle();
+        assertEqual(commentCalls(fetchMock, 'POST').length, 0, 'a torn-down confirmation must stay cancelled');
+        assertEqual(input.value, '  Close the panel  ', 'teardown must not clear the composer value');
+    } finally {
+        restore();
+    }
+}
+
+export async function testCommentShortcutValidatesAndDirectButtonSubmits() {
+    const posts = [];
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            if (options.method === 'POST') {
+                const payload = JSON.parse(options.body);
+                posts.push(payload);
+                return {status: 201, body: taskComment({body: payload.body})};
+            }
+            return {status: 200, body: {comments: []}};
+        }
+        return {status: 200, body: taskDetail()};
+    });
+    try {
+        const form = panel.element.querySelector('.project-task-comment-form');
+        const input = form.querySelector('textarea[name="body"]');
+        const surface = form.querySelector('[data-wysiwyg-surface]');
+        surface.focus();
+        const invalidBody = keyEvent(surface, 'Enter', {ctrlKey: true});
+        assertTrue(invalidBody.defaultPrevented);
+        assertEqual(panel.element.querySelector('.form-message').textContent, 'Enter a comment.');
+        assertEqual(document.querySelector('.modal-backdrop'), null, 'invalid input must not open a dialog');
+        assertEqual(commentCalls(fetchMock, 'POST').length, 0);
+
+        setCommentBody(form, '  Pick an option  ');
+        const toggle = form.querySelector('.project-task-decision-toggle');
+        toggle.checked = true;
+        toggle.dispatchEvent(new Event('change', {bubbles: true}));
+        const optionsRadio = form.querySelector('#project-task-comment-decision-options');
+        optionsRadio.checked = true;
+        optionsRadio.dispatchEvent(new Event('change', {bubbles: true}));
+        let rows = form.querySelectorAll('.project-task-decision-option-row');
+        rows[0].querySelector('.project-task-decision-option-label').value = 'Same';
+        rows[0].querySelector('.project-task-decision-option-text').value = 'First text';
+        form.querySelector('.project-task-decision-option-add').click();
+        rows = form.querySelectorAll('.project-task-decision-option-row');
+        rows[1].querySelector('.project-task-decision-option-label').value = 'same';
+        rows[1].querySelector('.project-task-decision-option-text').value = 'Second text';
+        surface.focus();
+        keyEvent(surface, 'Enter', {ctrlKey: true});
+        assertEqual(panel.element.querySelector('.form-message').textContent,
+            'Decision option labels must be unique.');
+        assertEqual(document.querySelector('.modal-backdrop'), null,
+            'invalid decision fields must not open a dialog');
+        assertEqual(commentCalls(fetchMock, 'POST').length, 0);
+        assertEqual(input.value, '  Pick an option  ', 'validation must preserve the draft');
+
+        rows[1].querySelector('.project-task-decision-option-label').value = 'Other';
+        const submit = form.querySelector('.project-task-comment-submit');
+        submit.focus();
+        const nativeEnter = keyEvent(submit, 'Enter');
+        assertFalse(nativeEnter.defaultPrevented, 'the composer button must retain native Enter behavior');
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+        assertEqual(commentCalls(fetchMock, 'POST').length, 0,
+            'a synthetic keydown alone must not submit the button');
+        submit.click();
+        await settle();
+
+        assertEqual(document.querySelector('.modal-backdrop'), null,
+            'the direct composer button must not open a confirmation');
+        assertEqual(posts.length, 1, 'the direct composer button should POST once');
+        assertDeepEqual(posts[0], {
+            body: 'Pick an option',
+            decision: {
+                type: 'options',
+                options: [
+                    {label: 'Same', text: 'First text'},
+                    {label: 'Other', text: 'Second text'},
+                ],
+            },
+        });
+        assertEqual(input.value, '', 'direct success should clear the composer');
+        assertFalse(toggle.checked, 'direct success should reset decision fields');
+        assertEqual(panel.element.querySelector('.form-message').textContent, 'Decision comment added.');
+        assertEqual(commentCalls(fetchMock, 'GET').length, 2, 'direct success should reload comments');
+    } finally {
+        restore();
+    }
+}
+
+export async function testCommentConfirmedErrorPreservesDraft() {
+    const {panel, fetchMock, restore} = await mountPanel((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects/tasks/101/comments') {
+            if (options.method === 'POST') {
+                return {status: 500};
+            }
+            return {status: 200, body: {comments: []}};
+        }
+        return {status: 200, body: taskDetail()};
+    });
+    try {
+        const form = panel.element.querySelector('.project-task-comment-form');
+        const input = setCommentBody(form, '  Retry this comment  ');
+        const surface = form.querySelector('[data-wysiwyg-surface]');
+        const toggle = form.querySelector('.project-task-decision-toggle');
+        toggle.checked = true;
+        toggle.dispatchEvent(new Event('change', {bubbles: true}));
+        surface.focus();
+        keyEvent(surface, 'Enter', {ctrlKey: true});
+        const dialog = document.querySelector('.modal-backdrop');
+        assertTrue(dialog !== null);
+        dialog.querySelector('.button--primary').click();
+        await settle();
+
+        assertEqual(commentCalls(fetchMock, 'POST').length, 1);
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+        assertEqual(input.value, '  Retry this comment  ', 'an error must preserve the body draft');
+        assertTrue(toggle.checked, 'an error must preserve the decision draft');
+        assertEqual(panel.element.querySelector('.form-message').textContent,
+            'Something went wrong on the server. Please try again later.');
+        assertFalse(form.querySelector('.project-task-comment-submit').disabled,
+            'the composer should be retryable after an error');
+        assertEqual(commentCalls(fetchMock, 'GET').length, 1, 'an error must not reload comments');
     } finally {
         restore();
     }
