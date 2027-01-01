@@ -52,21 +52,13 @@ readonly class TaskCommentEntityService extends EntityService
     public function findDecisionsForComments(array $commentIds): array
     {
         $result = [];
-        foreach ($this->chunkIds($commentIds) as $chunk) {
-            $placeholders = [];
-            $parameters = [];
-            foreach ($chunk as $index => $commentId) {
-                $parameterName = 'comment_id_' . $index;
-                $placeholders[] = ':' . $parameterName;
-                $parameters[$parameterName] = $commentId;
-            }
-            $criteria = new QueryCriteria();
-            $criteria->select(TaskCommentDecisionEntity::class)
-                ->andWhereRaw('comment_id IN (' . implode(', ', $placeholders) . ')')
-                ->withParameters($parameters);
-            foreach ($this->execute($criteria) ?? [] as $decision) {
-                $result[$decision->getCommentId()] = $decision;
-            }
+        $decisions = $this->findAllByColumnValues(
+            TaskCommentDecisionEntity::class,
+            'comment_id',
+            self::positiveIds($commentIds),
+        );
+        foreach ($decisions as $decision) {
+            $result[$decision->getCommentId()] = $decision;
         }
         return $result;
     }
@@ -90,23 +82,16 @@ readonly class TaskCommentEntityService extends EntityService
     public function findOptionsForDecisions(array $decisionIds): array
     {
         $result = [];
-        foreach ($this->chunkIds($decisionIds) as $chunk) {
-            $placeholders = [];
-            $parameters = [];
-            foreach ($chunk as $index => $decisionId) {
-                $parameterName = 'decision_id_' . $index;
-                $placeholders[] = ':' . $parameterName;
-                $parameters[$parameterName] = $decisionId;
-            }
-            $criteria = new QueryCriteria();
-            $criteria->select(TaskCommentDecisionOptionEntity::class)
-                ->andWhereRaw('decision_id IN (' . implode(', ', $placeholders) . ')')
-                ->withParameters($parameters)
-                ->orderByColumn('position')
-                ->orderByColumn('id');
-            foreach ($this->execute($criteria) ?? [] as $option) {
-                $result[$option->getDecisionId()][] = $option;
-            }
+        $options = $this->findAllByColumnValues(
+            TaskCommentDecisionOptionEntity::class,
+            'decision_id',
+            self::positiveIds($decisionIds),
+            static function (QueryCriteria $criteria): void {
+                $criteria->orderByColumn('position')->orderByColumn('id');
+            },
+        );
+        foreach ($options as $option) {
+            $result[$option->getDecisionId()][] = $option;
         }
         return $result;
     }
@@ -218,26 +203,20 @@ readonly class TaskCommentEntityService extends EntityService
     public function findTaskIdsWithUnresolvedDecisions(array $taskIds): array
     {
         $result = [];
-        foreach ($this->chunkIds($taskIds) as $chunk) {
-            $placeholders = [];
-            $parameters = [];
-            foreach ($chunk as $index => $taskId) {
-                $parameterName = 'task_id_' . $index;
-                $placeholders[] = ':' . $parameterName;
-                $parameters[$parameterName] = $taskId;
-            }
-            $criteria = new QueryCriteria();
-            $criteria->select(TaskCommentEntity::class)
-                ->andWhereRaw('task_id IN (' . implode(', ', $placeholders) . ')')
-                ->andWhereRaw(
+        $comments = $this->findAllByColumnValues(
+            TaskCommentEntity::class,
+            'task_id',
+            self::positiveIds($taskIds),
+            static function (QueryCriteria $criteria): void {
+                $criteria->andWhereRaw(
                     'EXISTS (SELECT 1 FROM task_comment_decision unresolved_decision'
                     . ' WHERE unresolved_decision.comment_id = task_comment.id'
                     . ' AND unresolved_decision.chosen_option_id IS NULL)'
-                )
-                ->withParameters($parameters);
-            foreach ($this->execute($criteria) ?? [] as $comment) {
-                $result[$comment->getTaskId()] = true;
-            }
+                );
+            },
+        );
+        foreach ($comments as $comment) {
+            $result[$comment->getTaskId()] = true;
         }
         ksort($result);
         return array_keys($result);
@@ -245,14 +224,12 @@ readonly class TaskCommentEntityService extends EntityService
 
     /**
      * @param list<int> $ids
-     * @return list<list<int>>
+     * @return list<int>
      */
-    private function chunkIds(array $ids): array
+    private static function positiveIds(array $ids): array
     {
-        $unique = $ids
+        return $ids
             |> array_filter(?, static fn(int $id): bool => $id > 0)
-            |> array_unique(...)
             |> array_values(...);
-        return $unique === [] ? [] : array_chunk($unique, 500);
     }
 }

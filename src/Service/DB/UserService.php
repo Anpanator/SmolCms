@@ -463,33 +463,7 @@ readonly class UserService extends EntityService
      */
     public function findByIds(array $userIds): array
     {
-        if ($userIds === []) {
-            return [];
-        }
-
-        $result = [];
-        foreach ($userIds |> array_unique(...) |> array_values(...) |> array_chunk(?, 500) as $chunk) {
-            $placeholders = [];
-            $parameters = [];
-            foreach ($chunk as $index => $userId) {
-                $parameterName = 'user_id_' . $index;
-                $placeholders[] = ':' . $parameterName;
-                $parameters[$parameterName] = $userId;
-            }
-
-            $criteria = new QueryCriteria();
-            $criteria->select(UserEntity::class)
-                ->andWhereRaw('id IN (' . implode(', ', $placeholders) . ')')
-                ->withParameters($parameters);
-
-            foreach ($this->execute($criteria) ?? [] as $user) {
-                $userId = $user->getId();
-                if ($userId !== null) {
-                    $result[$userId] = $user;
-                }
-            }
-        }
-        return $result;
+        return $this->findEntitiesByIds(UserEntity::class, $userIds);
     }
 
     /** @return list<string> */

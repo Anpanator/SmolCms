@@ -192,6 +192,7 @@ class QueryBuilder
     {
         return match ($condition['type'] ?? null) {
             QueryCriteria::CONDITION_TYPE_COLUMN => $this->buildColumnCondition($condition, $entityClass),
+            QueryCriteria::CONDITION_TYPE_IN => $this->buildInCondition($condition, $entityClass),
             QueryCriteria::CONDITION_TYPE_RAW => $this->buildRawCondition($condition),
             QueryCriteria::CONDITION_TYPE_GROUP => $this->buildGroupCondition($condition, $entityClass),
             default => throw new InvalidStateException('Unknown where condition type.'),
@@ -240,6 +241,35 @@ class QueryBuilder
             return "$column IN (:$parameter)";
         }
         return "$column $operator :$parameter";
+    }
+
+    /**
+     * @param array<string, mixed> $definition
+     */
+    private function buildInCondition(array $definition, string $entityClass): string
+    {
+        $column = $definition['column'] ?? null;
+        $parameters = $definition['parameters'] ?? null;
+        if (!is_string($column) || !is_array($parameters) || $parameters === []) {
+            throw new InvalidStateException('Invalid IN where condition.');
+        }
+
+        $this->assertEntityColumn($entityClass, $column);
+        if (count($parameters) > QueryCriteria::MAX_IN_LIST_SIZE) {
+            throw new InvalidStateException(
+                'An IN condition supports at most ' . QueryCriteria::MAX_IN_LIST_SIZE . ' parameters.'
+            );
+        }
+        $placeholders = [];
+        foreach ($parameters as $parameter) {
+            if (!is_string($parameter)
+                || preg_match(QueryCriteria::PARAMETER_NAME_PATTERN, $parameter) !== 1) {
+                $displayName = is_string($parameter) ? $parameter : '';
+                throw new InvalidStateException("Invalid query parameter name: $displayName");
+            }
+            $placeholders[] = ':' . $parameter;
+        }
+        return "$column IN (" . implode(', ', $placeholders) . ')';
     }
 
     /**

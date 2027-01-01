@@ -25,24 +25,20 @@ readonly class ProjectTaskFieldEntityService extends EntityService
      */
     public function findForProjects(array $projectIds): array
     {
-        if ($projectIds === []) {
-            return [];
-        }
-        $parameters = [];
-        $placeholders = [];
-        foreach ($projectIds |> array_unique(...) |> array_values(...) as $index => $projectId) {
-            $name = 'field_project_' . $index;
-            $placeholders[] = ':' . $name;
-            $parameters[$name] = $projectId;
-        }
-        $criteria = new QueryCriteria();
-        $criteria->select(ProjectTaskFieldEntity::class)
-            ->andWhereRaw('project_id IN (' . implode(', ', $placeholders) . ')')
-            ->withParameters($parameters)
-            ->orderByColumn('project_id')
-            ->orderByColumn('position')
-            ->orderByColumn('id');
-        return $this->execute($criteria) ?? [];
+        $fields = $this->findAllByColumnValues(
+            ProjectTaskFieldEntity::class,
+            'project_id',
+            $projectIds,
+            static function (QueryCriteria $criteria): void {
+                $criteria->orderByColumn('project_id')
+                    ->orderByColumn('position')
+                    ->orderByColumn('id');
+            },
+        );
+        usort($fields, static fn(ProjectTaskFieldEntity $a, ProjectTaskFieldEntity $b): int =>
+            [$a->getProjectId(), $a->getPosition(), $a->getId()]
+            <=> [$b->getProjectId(), $b->getPosition(), $b->getId()]);
+        return $fields;
     }
 
     public function findOneForProject(int $projectId, int $fieldId): ?ProjectTaskFieldEntity
@@ -89,27 +85,6 @@ readonly class ProjectTaskFieldEntityService extends EntityService
      */
     public function findByIds(array $fieldIds): array
     {
-        if ($fieldIds === []) {
-            return [];
-        }
-        $parameters = [];
-        $placeholders = [];
-        foreach ($fieldIds |> array_unique(...) |> array_values(...) as $index => $fieldId) {
-            $name = 'field_' . $index;
-            $placeholders[] = ':' . $name;
-            $parameters[$name] = $fieldId;
-        }
-        $criteria = new QueryCriteria();
-        $criteria->select(ProjectTaskFieldEntity::class)
-            ->andWhereRaw('id IN (' . implode(', ', $placeholders) . ')')
-            ->withParameters($parameters);
-        $result = [];
-        foreach ($this->execute($criteria) ?? [] as $field) {
-            $id = $field->getId();
-            if ($id !== null) {
-                $result[$id] = $field;
-            }
-        }
-        return $result;
+        return $this->findEntitiesByIds(ProjectTaskFieldEntity::class, $fieldIds);
     }
 }

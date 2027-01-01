@@ -24,22 +24,19 @@ readonly class TaskFieldValueEntityService extends EntityService
      */
     public function findForTasks(array $taskIds): array
     {
-        if ($taskIds === []) {
-            return [];
-        }
-        $parameters = [];
-        $placeholders = [];
-        foreach ($taskIds |> array_unique(...) |> array_values(...) as $index => $taskId) {
-            $name = 'value_task_' . $index;
-            $placeholders[] = ':' . $name;
-            $parameters[$name] = $taskId;
-        }
-        $criteria = new QueryCriteria();
-        $criteria->select(TaskFieldValueEntity::class)
-            ->andWhereRaw('task_id IN (' . implode(', ', $placeholders) . ')')
-            ->withParameters($parameters)
-            ->orderByColumn('id');
-        return $this->execute($criteria) ?? [];
+        $values = $this->findAllByColumnValues(
+            TaskFieldValueEntity::class,
+            'task_id',
+            $taskIds,
+            static function (QueryCriteria $criteria): void {
+                $criteria->orderByColumn('id');
+            },
+        );
+        usort(
+            $values,
+            static fn(TaskFieldValueEntity $a, TaskFieldValueEntity $b): int => $a->getId() <=> $b->getId(),
+        );
+        return $values;
     }
 
     public function findOne(int $taskId, int $fieldId): ?TaskFieldValueEntity

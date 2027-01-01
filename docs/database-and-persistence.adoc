@@ -123,6 +123,21 @@ $criteria->andWhereGroup(static function (QueryCriteria $group): void {
 });
 ----
 
+Use `andWhereIn(column, values, parameterPrefix)` for typed `IN` lists. It
+creates one native-typed parameter per value (`prefix_0`, `prefix_1`, ...) and
+rejects empty or oversized lists; a single list holds at most
+`QueryCriteria::MAX_IN_LIST_SIZE` (500) values, so larger sets must be queried
+in chunks. When an `IN` list belongs to a subquery or expression that the typed
+predicate cannot express, `addInListParameters()` registers the same validated
+parameter set and returns the placeholder list for an `andWhereRaw()` fragment.
+
+`EntityService` batch helpers collapse duplicate values, skip the query for
+empty input, and split values into chunks of
+`EntityService::IN_LIST_CHUNK_SIZE` (500): `findEntitiesByIds()` returns
+entities keyed by id, `findAllByColumnValues()` returns a list for any mapped
+column, and `chunkInValues()` exposes the same chunking to multi-statement
+deletes.
+
 Use `andWhereRaw()`, `orWhereRaw()`, and `orderByRaw()` only for SQL the typed
 helpers cannot express. Pagination emits standard `LIMIT <limit> OFFSET
 <offset>` (an offset without a limit uses `LIMIT -1`). Partial text search on

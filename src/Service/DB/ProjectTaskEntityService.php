@@ -56,22 +56,19 @@ readonly class ProjectTaskEntityService extends EntityService
      */
     public function findForTaskIds(array $taskIds): array
     {
-        if ($taskIds === []) {
-            return [];
-        }
-        $parameters = [];
-        $placeholders = [];
-        foreach ($taskIds |> array_unique(...) |> array_values(...) as $index => $taskId) {
-            $name = 'membership_task_' . $index;
-            $placeholders[] = ':' . $name;
-            $parameters[$name] = $taskId;
-        }
-        $criteria = new QueryCriteria();
-        $criteria->select(ProjectTaskEntity::class)
-            ->andWhereRaw('task_id IN (' . implode(', ', $placeholders) . ')')
-            ->withParameters($parameters)
-            ->orderByColumn('id');
-        return $this->execute($criteria) ?? [];
+        $memberships = $this->findAllByColumnValues(
+            ProjectTaskEntity::class,
+            'task_id',
+            $taskIds,
+            static function (QueryCriteria $criteria): void {
+                $criteria->orderByColumn('id');
+            },
+        );
+        usort(
+            $memberships,
+            static fn(ProjectTaskEntity $a, ProjectTaskEntity $b): int => $a->getId() <=> $b->getId(),
+        );
+        return $memberships;
     }
 
     /** @return list<ProjectTaskEntity> */
@@ -223,21 +220,18 @@ readonly class ProjectTaskEntityService extends EntityService
     /** @return list<ProjectTaskEntity> */
     public function findForProjects(array $projectIds): array
     {
-        if ($projectIds === []) {
-            return [];
-        }
-        $parameters = [];
-        $placeholders = [];
-        foreach ($projectIds |> array_unique(...) |> array_values(...) as $index => $projectId) {
-            $name = 'membership_project_' . $index;
-            $placeholders[] = ':' . $name;
-            $parameters[$name] = $projectId;
-        }
-        $criteria = new QueryCriteria();
-        $criteria->select(ProjectTaskEntity::class)
-            ->andWhereRaw('project_id IN (' . implode(', ', $placeholders) . ')')
-            ->withParameters($parameters)
-            ->orderByColumn('id');
-        return $this->execute($criteria) ?? [];
+        $memberships = $this->findAllByColumnValues(
+            ProjectTaskEntity::class,
+            'project_id',
+            $projectIds,
+            static function (QueryCriteria $criteria): void {
+                $criteria->orderByColumn('id');
+            },
+        );
+        usort(
+            $memberships,
+            static fn(ProjectTaskEntity $a, ProjectTaskEntity $b): int => $a->getId() <=> $b->getId(),
+        );
+        return $memberships;
     }
 }

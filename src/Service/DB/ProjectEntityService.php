@@ -104,27 +104,6 @@ readonly class ProjectEntityService extends EntityService
      */
     public function findByIds(array $ids): array
     {
-        if ($ids === []) {
-            return [];
-        }
-        $parameters = [];
-        $placeholders = [];
-        foreach ($ids |> array_unique(...) |> array_values(...) as $index => $id) {
-            $name = 'project_id_' . $index;
-            $placeholders[] = ':' . $name;
-            $parameters[$name] = $id;
-        }
-        $criteria = new QueryCriteria();
-        $criteria->select(ProjectEntity::class)
-            ->andWhereRaw('id IN (' . implode(', ', $placeholders) . ')')
-            ->withParameters($parameters);
-        $result = [];
-        foreach ($this->execute($criteria) ?? [] as $project) {
-            $id = $project->getId();
-            if ($id !== null) {
-                $result[$id] = $project;
-            }
-        }
-        return $result;
+        return $this->findEntitiesByIds(ProjectEntity::class, $ids);
     }
 }

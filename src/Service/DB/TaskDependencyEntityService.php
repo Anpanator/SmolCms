@@ -24,22 +24,19 @@ readonly class TaskDependencyEntityService extends EntityService
      */
     public function findForTaskIds(array $taskIds): array
     {
-        if ($taskIds === []) {
-            return [];
-        }
-        $parameters = [];
-        $placeholders = [];
-        foreach ($taskIds |> array_unique(...) |> array_values(...) as $index => $taskId) {
-            $name = 'dependency_task_' . $index;
-            $placeholders[] = ':' . $name;
-            $parameters[$name] = $taskId;
-        }
-        $criteria = new QueryCriteria();
-        $criteria->select(TaskDependencyEntity::class)
-            ->andWhereRaw('task_id IN (' . implode(', ', $placeholders) . ')')
-            ->withParameters($parameters)
-            ->orderByColumn('id');
-        return $this->execute($criteria) ?? [];
+        $dependencies = $this->findAllByColumnValues(
+            TaskDependencyEntity::class,
+            'task_id',
+            $taskIds,
+            static function (QueryCriteria $criteria): void {
+                $criteria->orderByColumn('id');
+            },
+        );
+        usort(
+            $dependencies,
+            static fn(TaskDependencyEntity $a, TaskDependencyEntity $b): int => $a->getId() <=> $b->getId(),
+        );
+        return $dependencies;
     }
 
     /** @return list<TaskDependencyEntity> */

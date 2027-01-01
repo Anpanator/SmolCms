@@ -370,6 +370,83 @@ class QueryBuilderTest extends SimpleTestCase
         self::assertSame($expectedQuery, strtolower($result));
     }
 
+    public function testBuildQuery_rendersTypedInCondition(): void
+    {
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(TestEntity::class)
+            ->andWhereIn('id', [1, 2], 'ids');
+
+        $result = $this->queryBuilder->buildQuery($queryCriteria);
+
+        self::assertSame(
+            'select id, test_field from test_table where 1 and id in (:ids_0, :ids_1)',
+            strtolower($result),
+        );
+        self::assertSame(['ids_0' => 1, 'ids_1' => 2], $queryCriteria->getParameters());
+    }
+
+    public function testBuildQuery_rendersOrInConditionInsideGroup(): void
+    {
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(TestEntity::class)
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+            ->andWhereGroup(static function (QueryCriteria $group): void {
+                $group->andWhereIn('test_field', ['a', 'b'], 'fields');
+            });
+
+        $result = $this->queryBuilder->buildQuery($queryCriteria);
+
+        self::assertSame(
+            'select id, test_field from test_table where 1 and id = :id '
+            . 'and (test_field in (:fields_0, :fields_1))',
+            strtolower($result),
+        );
+    }
+
+    public function testBuildQuery_rendersRawInFragmentWithGeneratedPlaceholders(): void
+    {
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria->select(TestEntity::class);
+        $placeholders = $queryCriteria->addInListParameters('tags', ['a', 'b']);
+        $queryCriteria->andWhereRaw('test_field IN (' . $placeholders . ')');
+
+        $result = $this->queryBuilder->buildQuery($queryCriteria);
+
+        self::assertSame(
+            'select id, test_field from test_table where 1 and test_field in (:tags_0, :tags_1)',
+            strtolower($result),
+        );
+    }
+
+    public function testBuildQuery_rejectsUnknownColumnInInCondition(): void
+    {
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(TestEntity::class)
+            ->andWhereIn('missing_column', [1], 'ids');
+
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessageIsOrContains('Unknown column missing_column');
+        $this->queryBuilder->buildQuery($queryCriteria);
+    }
+
+    public function testInConditionExecutesAgainstSqlite(): void
+    {
+        $pdo = new PDO('sqlite::memory:');
+        $pdo->exec('CREATE TABLE test_table (id INTEGER PRIMARY KEY, test_field TEXT NOT NULL)');
+        $pdo->exec("INSERT INTO test_table (id, test_field) VALUES (1, 'a'), (2, 'b'), (3, 'c')");
+
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(TestEntity::class)
+            ->andWhereIn('id', [3, 1], 'ids')
+            ->orderByColumn('id');
+
+        self::assertSame([1, 3], $this->fetchIds($pdo, $queryCriteria));
+    }
+
     public function testBuildQuery_rendersEverySupportedComparisonOperator(): void
     {
         $operators = [

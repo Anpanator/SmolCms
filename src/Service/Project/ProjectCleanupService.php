@@ -99,67 +99,21 @@ readonly class ProjectCleanupService extends EntityService
                 }
             }
 
-            $taskParameters = [];
-            $taskIdList = $this->buildIdList('cleanup_task', $taskIds, $taskParameters);
-            $projectParameters = [];
-            $projectIdList = $this->buildIdList('cleanup_project', $projectIds, $projectParameters);
-
             if ($taskIds !== []) {
-                $this->deleteRaw(
-                    TaskCommentDecisionOptionEntity::class,
-                    'decision_id IN (SELECT id FROM task_comment_decision WHERE comment_id IN '
-                    . '(SELECT id FROM task_comment WHERE task_id IN (' . $taskIdList . ')))',
-                    $taskParameters,
-                );
-                $this->deleteRaw(
-                    TaskCommentDecisionEntity::class,
-                    'comment_id IN (SELECT id FROM task_comment WHERE task_id IN (' . $taskIdList . '))',
-                    $taskParameters,
-                );
-                $this->deleteRaw(
-                    TaskCommentEntity::class,
-                    'task_id IN (' . $taskIdList . ')',
-                    $taskParameters,
-                );
-                $this->deleteRaw(
-                    TaskDependencyEntity::class,
-                    'task_id IN (' . $taskIdList . ') OR depends_on_task_id IN (' . $taskIdList . ')',
-                    $taskParameters,
-                );
+                $this->deleteDecisionRowsForTasks($taskIds);
+                $this->deleteWhereIn(TaskCommentEntity::class, 'task_id', $taskIds);
+                $this->deleteWhereIn(TaskDependencyEntity::class, 'task_id', $taskIds);
+                $this->deleteWhereIn(TaskDependencyEntity::class, 'depends_on_task_id', $taskIds);
+                $this->deleteWhereIn(TaskFieldValueEntity::class, 'task_id', $taskIds);
             }
-
-            $fieldValueCondition = 'field_id IN (SELECT id FROM project_task_field '
-                . 'WHERE project_id IN (' . $projectIdList . '))';
-            $fieldValueParameters = $projectParameters;
-            $membershipCondition = 'project_id IN (' . $projectIdList . ')';
-            $membershipParameters = $projectParameters;
-            if ($taskIds !== []) {
-                $fieldValueCondition = 'task_id IN (' . $taskIdList . ') OR ' . $fieldValueCondition;
-                $fieldValueParameters = array_merge($taskParameters, $projectParameters);
-                $membershipCondition = $membershipCondition . ' OR task_id IN (' . $taskIdList . ')';
-                $membershipParameters = array_merge($taskParameters, $projectParameters);
-            }
-            $this->deleteRaw(TaskFieldValueEntity::class, $fieldValueCondition, $fieldValueParameters);
-            $this->deleteRaw(ProjectTaskEntity::class, $membershipCondition, $membershipParameters);
-            $this->deleteRaw(
-                ProjectTaskFieldEntity::class,
-                'project_id IN (' . $projectIdList . ')',
-                $projectParameters,
-            );
-            $this->deleteRaw(
-                ProjectStateEntity::class,
-                'project_id IN (' . $projectIdList . ')',
-                $projectParameters,
-            );
-            $this->deleteRaw(
-                ProjectMemberEntity::class,
-                'project_id IN (' . $projectIdList . ')',
-                $projectParameters,
-            );
-            if ($taskIds !== []) {
-                $this->deleteRaw(TaskEntity::class, 'id IN (' . $taskIdList . ')', $taskParameters);
-            }
-            $this->deleteRaw(ProjectEntity::class, 'id IN (' . $projectIdList . ')', $projectParameters);
+            $this->deleteFieldValuesForProjects($projectIds);
+            $this->deleteWhereIn(ProjectTaskEntity::class, 'project_id', $projectIds);
+            $this->deleteWhereIn(ProjectTaskEntity::class, 'task_id', $taskIds);
+            $this->deleteWhereIn(ProjectTaskFieldEntity::class, 'project_id', $projectIds);
+            $this->deleteWhereIn(ProjectStateEntity::class, 'project_id', $projectIds);
+            $this->deleteWhereIn(ProjectMemberEntity::class, 'project_id', $projectIds);
+            $this->deleteWhereIn(TaskEntity::class, 'id', $taskIds);
+            $this->deleteWhereIn(ProjectEntity::class, 'id', $projectIds);
 
             if ($this->projectTaskEntityService->findForProjects($projectIds) !== []) {
                 throw new InvalidStateException('Project memberships remain after cleanup; rolling back.');
@@ -183,25 +137,56 @@ readonly class ProjectCleanupService extends EntityService
         });
     }
 
-    /** @param list<int> $ids @param array<string, int> $parameters */
-    private function buildIdList(string $prefix, array $ids, array &$parameters): string
+    /** @param list<int> $taskIds */
+    private function deleteDecisionRowsForTasks(array $taskIds): void
     {
-        $placeholders = [];
-        foreach (array_values($ids) as $index => $id) {
-            $name = $prefix . '_' . $index;
-            $parameters[$name] = $id;
-            $placeholders[] = ':' . $name;
+        foreach ($this->chunkInValues($taskIds) as $taskChunk) {
+            $optionCriteria = new QueryCriteria();
+            $optionPlaceholders = $optionCriteria->addInListParameters('cleanup_task', $taskChunk);
+            $optionCriteria->delete(TaskCommentDecisionOptionEntity::class)
+                ->andWhereRaw(
+                    'decision_id IN (SELECT id FROM task_comment_decision WHERE comment_id IN '
+                    . '(SELECT id FROM task_comment WHERE task_id IN (' . $optionPlaceholders . ')))'
+                );
+            $this->execute($optionCriteria);
+
+            $decisionCriteria = new QueryCriteria();
+            $decisionPlaceholders = $decisionCriteria->addInListParameters('cleanup_task', $taskChunk);
+            $decisionCriteria->delete(TaskCommentDecisionEntity::class)
+                ->andWhereRaw(
+                    'comment_id IN (SELECT id FROM task_comment WHERE task_id IN ('
+                    . $decisionPlaceholders . '))'
+                );
+            $this->execute($decisionCriteria);
         }
-        return implode(', ', $placeholders);
     }
 
-    /** @param class-string $entityClass @param array<string, int> $parameters */
-    private function deleteRaw(string $entityClass, string $condition, array $parameters): void
+    /** @param list<int> $projectIds */
+    private function deleteFieldValuesForProjects(array $projectIds): void
     {
-        $criteria = new QueryCriteria();
-        $criteria->delete($entityClass)
-            ->andWhereRaw($condition)
-            ->withParameters($parameters);
-        $this->execute($criteria);
+        foreach ($this->chunkInValues($projectIds) as $projectChunk) {
+            $criteria = new QueryCriteria();
+            $placeholders = $criteria->addInListParameters('cleanup_project', $projectChunk);
+            $criteria->delete(TaskFieldValueEntity::class)
+                ->andWhereRaw(
+                    'field_id IN (SELECT id FROM project_task_field WHERE project_id IN ('
+                    . $placeholders . '))'
+                );
+            $this->execute($criteria);
+        }
+    }
+
+    /**
+     * @param class-string $entityClass
+     * @param list<int> $values
+     */
+    private function deleteWhereIn(string $entityClass, string $column, array $values): void
+    {
+        foreach ($this->chunkInValues($values) as $chunk) {
+            $criteria = new QueryCriteria();
+            $criteria->delete($entityClass)
+                ->andWhereIn($column, $chunk, 'cleanup_' . $column);
+            $this->execute($criteria);
+        }
     }
 }

@@ -52,33 +52,7 @@ readonly class ImageEntityService extends EntityService
      */
     public function findByIds(array $imageIds): array
     {
-        if ($imageIds === []) {
-            return [];
-        }
-
-        $result = [];
-        foreach ($imageIds |> array_unique(...) |> array_values(...) |> array_chunk(?, 500) as $chunk) {
-            $placeholders = [];
-            $parameters = [];
-            foreach ($chunk as $index => $imageId) {
-                $parameterName = 'image_id_' . $index;
-                $placeholders[] = ':' . $parameterName;
-                $parameters[$parameterName] = $imageId;
-            }
-
-            $criteria = new QueryCriteria();
-            $criteria->select(ImageEntity::class)
-                ->andWhereRaw('id IN (' . implode(', ', $placeholders) . ')')
-                ->withParameters($parameters);
-
-            foreach ($this->execute($criteria) ?? [] as $image) {
-                $imageId = $image->getId();
-                if ($imageId !== null) {
-                    $result[$imageId] = $image;
-                }
-            }
-        }
-        return $result;
+        return $this->findEntitiesByIds(ImageEntity::class, $imageIds);
     }
 
     /**
@@ -308,26 +282,8 @@ readonly class ImageEntityService extends EntityService
     public function findExistingChecksums(array $checksums): array
     {
         $checksums = $checksums
-            |> array_filter(?, static fn(string $checksum): bool => $checksum !== '')
-            |> array_unique(...)
-            |> array_values(...);
-        if ($checksums === []) {
-            return [];
-        }
-
-        $placeholders = [];
-        $parameters = [];
-        foreach ($checksums as $index => $checksum) {
-            $parameterName = 'checksum_' . $index;
-            $placeholders[] = ':' . $parameterName;
-            $parameters[$parameterName] = $checksum;
-        }
-
-        $qc = new QueryCriteria();
-        $qc->select(ImageEntity::class)
-            ->andWhereRaw('checksum IN (' . implode(', ', $placeholders) . ')')
-            ->withParameters($parameters);
-        $existing = $this->execute($qc) ?? [];
+            |> array_filter(?, static fn(string $checksum): bool => $checksum !== '');
+        $existing = $this->findAllByColumnValues(ImageEntity::class, 'checksum', $checksums);
 
         return array_map(
             static fn(ImageEntity $entity): string => $entity->getChecksum(),
@@ -423,23 +379,20 @@ readonly class ImageEntityService extends EntityService
         }
 
         $parameters = ['user_id' => $userId];
-        $statusPlaceholders = [];
-        foreach (array_values($statuses) as $index => $status) {
-            $parameterName = 'status_' . $index;
-            $statusPlaceholders[] = ':' . $parameterName;
-            $parameters[$parameterName] = $status->value;
-        }
-
         $qc = new QueryCriteria();
         $qc->select(ImageEntity::class)
             ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
             ->andWhereColumn('thumb_filename', QueryCriteria::OPERATOR_IS_NOT_NULL)
             ->andWhereColumn('deleted_at', QueryCriteria::OPERATOR_IS_NULL)
-            ->andWhereRaw('status IN (' . implode(', ', $statusPlaceholders) . ')')
+            ->andWhereIn(
+                'status',
+                $statuses |> array_map(static fn(ImageStatus $status): string => $status->value, ?),
+                'status',
+            )
             ->orderByColumn('upload_date', QueryCriteria::ORDER_DESC)
             ->orderByColumn('id', QueryCriteria::ORDER_DESC)
             ->maxResults($limit);
-        self::applyRatingFilter($qc, $allowedRatings, $parameters);
+        self::applyRatingFilter($qc, $allowedRatings);
         $qc->withParameters($parameters);
 
         return $this->execute($qc) ?? [];
@@ -547,7 +500,7 @@ readonly class ImageEntityService extends EntityService
             }
         }
         if ($viewerId === null) {
-            self::applyRatingFilter($qc, ImageAccessPolicy::anonymousVisibleRatings(), $parameters);
+            self::applyRatingFilter($qc, ImageAccessPolicy::anonymousVisibleRatings());
         }
         $qc->withParameters($parameters);
 
@@ -697,7 +650,7 @@ readonly class ImageEntityService extends EntityService
             $parameters['viewer_id'] = $viewerId;
         }
         self::applyTagFilter($qc, $tagNames, $parameters);
-        self::applyRatingFilter($qc, $ratings, $parameters);
+        self::applyRatingFilter($qc, $ratings);
         self::applySearchFilter($qc, $tagFilter, $parameters);
         $qc->withParameters($parameters);
     }
@@ -714,7 +667,7 @@ readonly class ImageEntityService extends EntityService
         $qc->andWhereColumn('status', QueryCriteria::OPERATOR_EQUALS, 'status')
             ->andWhereColumn('deleted_at', QueryCriteria::OPERATOR_IS_NULL);
         self::applyTagFilter($qc, $tagNames, $parameters);
-        self::applyRatingFilter($qc, $ratings, $parameters);
+        self::applyRatingFilter($qc, $ratings);
         self::applySearchFilter($qc, $tagFilter, $parameters);
         $qc->withParameters($parameters);
     }
@@ -738,7 +691,7 @@ readonly class ImageEntityService extends EntityService
             $parameters['viewer_id'] = $viewerId;
         }
         self::applyTagFilter($qc, $tagNames, $parameters);
-        self::applyRatingFilter($qc, $ratings, $parameters);
+        self::applyRatingFilter($qc, $ratings);
         self::applySearchFilter($qc, $tagFilter, $parameters);
         $qc->withParameters($parameters);
     }
@@ -762,28 +715,21 @@ readonly class ImageEntityService extends EntityService
         return $allowedRatings;
     }
 
-    /**
-     * @param list<ImageRating>|null $ratings
-     * @param array<string, mixed> $parameters
-     */
-    private static function applyRatingFilter(QueryCriteria $qc, ?array $ratings, array &$parameters): void
+    /** @param list<ImageRating>|null $ratings */
+    private static function applyRatingFilter(QueryCriteria $qc, ?array $ratings): void
     {
         if ($ratings === null) {
             return;
         }
-        if (count($ratings) === 1) {
-            $qc->andWhereColumn('rating', QueryCriteria::OPERATOR_EQUALS, 'rating');
-            $parameters['rating'] = $ratings[0]->value;
+        if ($ratings === []) {
+            $qc->andWhereRaw('0 = 1');
             return;
         }
-
-        $placeholders = [];
-        foreach (array_values($ratings) as $index => $rating) {
-            $parameterName = 'rating_' . $index;
-            $placeholders[] = ':' . $parameterName;
-            $parameters[$parameterName] = $rating->value;
-        }
-        $qc->andWhereRaw('rating IN (' . implode(', ', $placeholders) . ')');
+        $qc->andWhereIn(
+            'rating',
+            $ratings |> array_map(static fn(ImageRating $rating): string => $rating->value, ?),
+            'rating',
+        );
     }
 
     /** @param list<ImageRating>|null $ratings */
@@ -827,17 +773,12 @@ readonly class ImageEntityService extends EntityService
             return;
         }
 
-        $placeholders = [];
-        foreach (array_values($tagNames) as $index => $tagName) {
-            $parameterName = 'tag_' . $index;
-            $placeholders[] = ':' . $parameterName;
-            $parameters[$parameterName] = $tagName;
-        }
+        $placeholders = $qc->addInListParameters('tag', array_values($tagNames));
         $parameters['tag_count'] = count($tagNames);
         $qc->andWhereRaw('id IN ('
             . 'SELECT it.image_id FROM image_tag it '
             . 'INNER JOIN tag t ON t.id = it.tag_id '
-            . 'WHERE t.name COLLATE NOCASE IN (' . implode(', ', $placeholders) . ') '
+            . 'WHERE t.name COLLATE NOCASE IN (' . $placeholders . ') '
             . 'GROUP BY it.image_id HAVING COUNT(DISTINCT it.tag_id) = :tag_count'
             . ')');
     }
@@ -873,31 +814,21 @@ readonly class ImageEntityService extends EntityService
         array &$parameters,
     ): void {
         if ($tags !== []) {
-            $placeholders = [];
-            foreach (array_values($tags) as $index => $tagName) {
-                $parameterName = 'filter_tag_' . $index;
-                $placeholders[] = ':' . $parameterName;
-                $parameters[$parameterName] = $tagName;
-            }
+            $placeholders = $qc->addInListParameters('filter_tag', array_values($tags));
             $parameters['filter_tag_count'] = count($tags);
             $qc->andWhereRaw('id IN ('
                 . 'SELECT it.image_id FROM image_tag it '
                 . 'INNER JOIN tag t ON t.id = it.tag_id '
-                . 'WHERE t.name COLLATE NOCASE IN (' . implode(', ', $placeholders) . ') '
+                . 'WHERE t.name COLLATE NOCASE IN (' . $placeholders . ') '
                 . 'GROUP BY it.image_id HAVING COUNT(DISTINCT it.tag_id) = :filter_tag_count'
                 . ')');
         }
         if ($excludedTags !== []) {
-            $placeholders = [];
-            foreach (array_values($excludedTags) as $index => $tagName) {
-                $parameterName = 'filter_excluded_tag_' . $index;
-                $placeholders[] = ':' . $parameterName;
-                $parameters[$parameterName] = $tagName;
-            }
+            $placeholders = $qc->addInListParameters('filter_excluded_tag', array_values($excludedTags));
             $qc->andWhereRaw('id NOT IN ('
                 . 'SELECT it.image_id FROM image_tag it '
                 . 'INNER JOIN tag t ON t.id = it.tag_id '
-                . 'WHERE t.name COLLATE NOCASE IN (' . implode(', ', $placeholders) . ')'
+                . 'WHERE t.name COLLATE NOCASE IN (' . $placeholders . ')'
                 . ')');
         }
     }

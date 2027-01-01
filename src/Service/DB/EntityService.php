@@ -11,6 +11,7 @@ use PDO;
 use PDOStatement;
 use ReflectionNamedType;
 use SmolCms\Data\Constant\DateTimeFormat;
+use SmolCms\Exception\InvalidStateException;
 use SmolCms\Exception\PersistenceException;
 use SmolCms\Service\Core\CaseConverter;
 use SmolCms\Service\Validation\PositiveInteger;
@@ -28,6 +29,13 @@ use Throwable;
  */
 abstract readonly class EntityService
 {
+    /**
+     * Maximum number of values sent in one IN (...) statement. SQLite's
+     * default bound-parameter limit is 999; 500 leaves headroom for the other
+     * parameters of the same query.
+     */
+    public const int IN_LIST_CHUNK_SIZE = QueryCriteria::MAX_IN_LIST_SIZE;
+
     /**
      * EntityService constructor.
      */
@@ -193,6 +201,93 @@ abstract readonly class EntityService
         } catch (Throwable $t) {
             throw new PersistenceException('Failed to update entity: ' . $entity::class, $t);
         }
+    }
+
+    /**
+     * Splits list values into deduplicated chunks of IN_LIST_CHUNK_SIZE.
+     * Empty input yields no chunks so callers issue no query.
+     *
+     * @param list<int|string|float|bool|null> $values
+     * @return list<list<int|string|float|bool|null>>
+     */
+    protected function chunkInValues(array $values): array
+    {
+        $unique = [];
+        foreach ($values as $value) {
+            $unique[get_debug_type($value) . ':' . var_export($value, true)] = $value;
+        }
+        $unique = array_values($unique);
+        return $unique === [] ? [] : array_chunk($unique, self::IN_LIST_CHUNK_SIZE);
+    }
+
+    /**
+     * Loads every entity matching an IN list on $column in bounded chunks.
+     * Duplicate values are collapsed, empty input returns [] without querying,
+     * and each chunk parameter keeps its native PHP binding type. Results from
+     * all chunks are concatenated; callers that require a global order must
+     * sort the merged list when more than one chunk can be returned.
+     *
+     * @template T of object
+     * @param class-string<T> $entityClass
+     * @param list<int|string|float|bool|null> $values
+     * @param (callable(QueryCriteria): void)|null $configure
+     * @return list<T>
+     */
+    protected function findAllByColumnValues(
+        string $entityClass,
+        string $column,
+        array $values,
+        ?callable $configure = null,
+    ): array {
+        $result = [];
+        foreach ($this->chunkInValues($values) as $chunk) {
+            $criteria = new QueryCriteria();
+            $criteria->select($entityClass)
+                ->andWhereIn($column, $chunk, 'batch_' . $column);
+            if ($configure !== null) {
+                $configure($criteria);
+            }
+            foreach ($this->execute($criteria) ?? [] as $entity) {
+                $result[] = $entity;
+            }
+        }
+        return $result;
+    }
+
+    /**
+     * Batch-loads entities of $entityClass by primary key, keyed by entity id.
+     * Duplicate ids are collapsed, missing ids are omitted, empty input returns
+     * [] without issuing a query, and lookups use chunks of
+     * IN_LIST_CHUNK_SIZE.
+     *
+     * @template T of object
+     * @param class-string<T> $entityClass
+     * @param list<int|string> $ids
+     * @return array<int|string, T>
+     */
+    protected function findEntitiesByIds(string $entityClass, array $ids): array
+    {
+        if ($this->chunkInValues($ids) === []) {
+            return [];
+        }
+        $idField = $this->entityAttributeProcessor->getEntityIdFieldName($entityClass);
+        if ($idField === null) {
+            throw new PersistenceException('Entity does not have an ID field. Missing attribute?');
+        }
+        $getter = 'get' . ucfirst($idField);
+        $result = [];
+        foreach ($this->findAllByColumnValues($entityClass, 'id', $ids) as $entity) {
+            if (!method_exists($entity, $getter)) {
+                throw new InvalidStateException(
+                    'Entity ' . $entity::class . " is missing the $getter() getter for its id field."
+                );
+            }
+            $id = $entity->$getter();
+            if ($id !== null) {
+                $result[$id] = $entity;
+            }
+        }
+        return $result;
     }
 
     /**

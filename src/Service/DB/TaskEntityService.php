@@ -74,19 +74,14 @@ readonly class TaskEntityService extends EntityService
             return [];
         }
 
-        $parameters = ['suggest_query' => SqlHelper::foldCaseLikePattern($query)];
-        $visiblePlaceholders = $this->buildIntegerPlaceholders(
-            'suggest_visible',
-            $visibleProjectIds,
-            $parameters,
-        );
-        $membershipPlaceholders = $this->buildIntegerPlaceholders(
+        $criteria = new QueryCriteria();
+        $criteria->select(TaskEntity::class);
+        $visiblePlaceholders = $criteria->addInListParameters('suggest_visible', $visibleProjectIds);
+        $membershipPlaceholders = $criteria->addInListParameters(
             'suggest_membership_visible',
             $visibleProjectIds,
-            $parameters,
         );
-        $criteria = new QueryCriteria();
-        $criteria->select(TaskEntity::class)
+        $criteria
             ->andWhereRaw(
                 'EXISTS (SELECT 1 FROM project_task pt_suggest_visible'
                 . ' WHERE pt_suggest_visible.task_id = task.id'
@@ -100,7 +95,7 @@ readonly class TaskEntityService extends EntityService
                 . ' AND ' . SqlHelper::foldCaseSql('pt_suggest_value.project_id_value')
                 . " LIKE :suggest_query ESCAPE '\\'))"
             )
-            ->withParameters($parameters)
+            ->withParameters(['suggest_query' => SqlHelper::foldCaseLikePattern($query)])
             ->orderByRaw(SqlHelper::foldCaseSql('task.title'), QueryCriteria::ORDER_ASC)
             ->orderByColumn('id', QueryCriteria::ORDER_ASC)
             ->maxResults($limit);
@@ -142,6 +137,7 @@ readonly class TaskEntityService extends EntityService
         $parameters = [];
 
         $criteria->andWhereRaw($this->buildVisibleMembershipCondition(
+            $criteria,
             alias: 'pt_visible',
             parameterPrefix: 'search',
             visibleProjectIds: $visibleProjectIds,
@@ -160,6 +156,7 @@ readonly class TaskEntityService extends EntityService
         if ($projectIdValue !== null) {
             $parameters['search_project_id_value'] = $projectIdValue;
             $criteria->andWhereRaw($this->buildVisibleMembershipCondition(
+                $criteria,
                 alias: 'pt_value',
                 parameterPrefix: 'search_value',
                 visibleProjectIds: $visibleProjectIds,
@@ -172,6 +169,7 @@ readonly class TaskEntityService extends EntityService
         if ($stateId !== null) {
             $parameters['search_state'] = $stateId;
             $criteria->andWhereRaw($this->buildVisibleMembershipCondition(
+                $criteria,
                 alias: 'pt_state',
                 parameterPrefix: 'search_state',
                 visibleProjectIds: $visibleProjectIds,
@@ -184,6 +182,7 @@ readonly class TaskEntityService extends EntityService
         if ($stateName !== null) {
             $parameters['search_state_name'] = $stateName;
             $criteria->andWhereRaw($this->buildVisibleMembershipCondition(
+                $criteria,
                 alias: 'pt_state_name',
                 parameterPrefix: 'search_state_name',
                 visibleProjectIds: $visibleProjectIds,
@@ -245,6 +244,7 @@ readonly class TaskEntityService extends EntityService
      * @param array<string, int> $parameters
      */
     private function buildVisibleMembershipCondition(
+        QueryCriteria $criteria,
         string $alias,
         string $parameterPrefix,
         array $visibleProjectIds,
@@ -259,11 +259,7 @@ readonly class TaskEntityService extends EntityService
             $condition .= ' AND ' . $membershipCondition;
         }
         $condition .= ' AND ' . $alias . '.project_id IN ('
-            . $this->buildIntegerPlaceholders(
-                $parameterPrefix . '_visible',
-                $visibleProjectIds,
-                $parameters,
-            )
+            . $criteria->addInListParameters($parameterPrefix . '_visible', $visibleProjectIds)
             . ')';
         if ($projectId !== null) {
             $projectParameter = $parameterPrefix . '_project';
@@ -271,21 +267,6 @@ readonly class TaskEntityService extends EntityService
             $condition .= ' AND ' . $alias . '.project_id = :' . $projectParameter;
         }
         return $condition . ')';
-    }
-
-    /**
-     * @param list<int> $values
-     * @param array<string, int> $parameters
-     */
-    private function buildIntegerPlaceholders(string $prefix, array $values, array &$parameters): string
-    {
-        $placeholders = [];
-        foreach (array_values($values) as $index => $value) {
-            $name = $prefix . '_' . $index;
-            $parameters[$name] = $value;
-            $placeholders[] = ':' . $name;
-        }
-        return implode(', ', $placeholders);
     }
 
 
@@ -306,27 +287,6 @@ readonly class TaskEntityService extends EntityService
      */
     public function findByIds(array $ids): array
     {
-        if ($ids === []) {
-            return [];
-        }
-        $parameters = [];
-        $placeholders = [];
-        foreach ($ids |> array_unique(...) |> array_values(...) as $index => $id) {
-            $name = 'task_id_' . $index;
-            $placeholders[] = ':' . $name;
-            $parameters[$name] = $id;
-        }
-        $criteria = new QueryCriteria();
-        $criteria->select(TaskEntity::class)
-            ->andWhereRaw('id IN (' . implode(', ', $placeholders) . ')')
-            ->withParameters($parameters);
-        $result = [];
-        foreach ($this->execute($criteria) ?? [] as $task) {
-            $id = $task->getId();
-            if ($id !== null) {
-                $result[$id] = $task;
-            }
-        }
-        return $result;
+        return $this->findEntitiesByIds(TaskEntity::class, $ids);
     }
 }

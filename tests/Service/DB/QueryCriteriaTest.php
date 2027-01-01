@@ -454,6 +454,163 @@ class QueryCriteriaTest extends SimpleTestCase
         $queryCriteria->orderByRaw('name COLLATE NOCASE', 'sideways');
     }
 
+    public function testAndWhereIn_storesTypedConditionAndParameters(): void
+    {
+        $queryCriteria = new QueryCriteria();
+        $result = $queryCriteria
+            ->select(QueryCriteriaTestEntity::class)
+            ->andWhereIn('id', [1, 2], 'ids');
+
+        self::assertSame($result, $queryCriteria);
+        self::assertSame(
+            [[
+                'connector' => QueryCriteria::CONNECTOR_AND,
+                'type' => QueryCriteria::CONDITION_TYPE_IN,
+                'column' => 'id',
+                'parameters' => ['ids_0', 'ids_1'],
+            ]],
+            $queryCriteria->getWhereConditions()
+        );
+        self::assertSame(['ids_0' => 1, 'ids_1' => 2], $queryCriteria->getParameters());
+    }
+
+    public function testAndWhereIn_preservesParameterBindingTypes(): void
+    {
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(QueryCriteriaTestEntity::class)
+            ->andWhereIn('id', [7, '7', true, false, 1.5, null], 'values');
+
+        self::assertSame(
+            [
+                'values_0' => 7,
+                'values_1' => '7',
+                'values_2' => true,
+                'values_3' => false,
+                'values_4' => 1.5,
+                'values_5' => null,
+            ],
+            $queryCriteria->getParameters()
+        );
+    }
+
+    public function testAndWhereIn_acceptsMaxListSize(): void
+    {
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(QueryCriteriaTestEntity::class)
+            ->andWhereIn('id', range(0, QueryCriteria::MAX_IN_LIST_SIZE - 1), 'ids');
+
+        self::assertCount(QueryCriteria::MAX_IN_LIST_SIZE, $queryCriteria->getParameters());
+    }
+
+    public function testAndWhereIn_emptyList_throwsException(): void
+    {
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessageIsOrContains('An IN condition needs at least one value.');
+
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(QueryCriteriaTestEntity::class)
+            ->andWhereIn('id', [], 'ids');
+    }
+
+    public function testAndWhereIn_oversizedList_throwsException(): void
+    {
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessageIsOrContains(
+            'An IN condition supports at most ' . QueryCriteria::MAX_IN_LIST_SIZE . ' values'
+        );
+
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(QueryCriteriaTestEntity::class)
+            ->andWhereIn('id', range(0, QueryCriteria::MAX_IN_LIST_SIZE), 'ids');
+    }
+
+    public function testAndWhereIn_invalidPrefix_throwsException(): void
+    {
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessageIsOrContains('Invalid query parameter prefix: bad-prefix');
+
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(QueryCriteriaTestEntity::class)
+            ->andWhereIn('id', [1], 'bad-prefix');
+    }
+
+    public function testAndWhereIn_duplicatePrefix_throwsException(): void
+    {
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessageIsOrContains('Duplicate query parameter name: ids_0');
+
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(QueryCriteriaTestEntity::class)
+            ->andWhereIn('id', [1], 'ids')
+            ->andWhereIn('test_field', ['value'], 'ids');
+    }
+
+    public function testAndWhereIn_inGroup_propagatesGeneratedParameters(): void
+    {
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(QueryCriteriaTestEntity::class)
+            ->andWhereGroup(static function (QueryCriteria $group): void {
+                $group->andWhereIn('id', [1, 2], 'group_ids');
+            });
+
+        self::assertSame(['group_ids_0' => 1, 'group_ids_1' => 2], $queryCriteria->getParameters());
+    }
+
+    public function testWithParameters_keepsInListParametersAndRejectsCollisions(): void
+    {
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(QueryCriteriaTestEntity::class)
+            ->andWhereIn('id', [1], 'ids')
+            ->withParameters(['name' => 'test']);
+
+        self::assertSame(['name' => 'test', 'ids_0' => 1], $queryCriteria->getParameters());
+
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessageIsOrContains('Duplicate query parameter name: ids_0');
+        $queryCriteria->withParameters(['ids_0' => 2]);
+    }
+
+    public function testAddInListParameters_returnsPlaceholdersAndRegistersParameters(): void
+    {
+        $queryCriteria = new QueryCriteria();
+        $placeholders = $queryCriteria->addInListParameters('tags', ['alpha', 'beta']);
+
+        self::assertSame(':tags_0, :tags_1', $placeholders);
+        self::assertSame(['tags_0' => 'alpha', 'tags_1' => 'beta'], $queryCriteria->getParameters());
+    }
+
+    public function testAddInListParameters_inGroup_propagatesParameters(): void
+    {
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(QueryCriteriaTestEntity::class)
+            ->andWhereGroup(static function (QueryCriteria $group): void {
+                $placeholders = $group->addInListParameters('inner', [3, 4]);
+                $group->andWhereRaw('id IN (' . $placeholders . ')');
+            });
+
+        self::assertSame(['inner_0' => 3, 'inner_1' => 4], $queryCriteria->getParameters());
+    }
+
+    public function testOrWhereIn_firstCondition_throwsException(): void
+    {
+        $this->expectException(InvalidStateException::class);
+        $this->expectExceptionMessageIsOrContains('Cannot use orWhereIn as the first where condition.');
+
+        $queryCriteria = new QueryCriteria();
+        $queryCriteria
+            ->select(QueryCriteriaTestEntity::class)
+            ->orWhereIn('id', [1], 'ids');
+    }
+
     public function testDefaults_areNull(): void
     {
         $queryCriteria = new QueryCriteria();

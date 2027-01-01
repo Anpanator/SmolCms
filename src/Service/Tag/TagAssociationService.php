@@ -280,17 +280,19 @@ readonly class TagAssociationService extends EntityService
      */
     private function findTagsByIds(array $tagIds): array
     {
-        if ($tagIds === []) {
-            return [];
-        }
-        [$placeholders, $parameters] = $this->buildInClause('tag_id', $tagIds);
-        $criteria = new QueryCriteria();
-        $criteria->select(TagEntity::class)
-            ->andWhereRaw('id IN (' . implode(', ', $placeholders) . ')')
-            ->withParameters($parameters)
-            ->orderByRaw('name COLLATE NOCASE')
-            ->orderByColumn('name');
-        return $this->execute($criteria) ?? [];
+        $tags = $this->findAllByColumnValues(
+            TagEntity::class,
+            'id',
+            $tagIds,
+            static function (QueryCriteria $criteria): void {
+                $criteria->orderByRaw('name COLLATE NOCASE')
+                    ->orderByColumn('name');
+            },
+        );
+        usort($tags, static fn(TagEntity $a, TagEntity $b): int =>
+            strcasecmp($a->getName(), $b->getName())
+            ?: strcmp($a->getName(), $b->getName()));
+        return $tags;
     }
 
     /** @return array<TagEntity> tags attached to the image, ordered by name */
@@ -385,21 +387,5 @@ readonly class TagAssociationService extends EntityService
     ): void
     {
         $this->auditLogService->record($actorId, $actionType, "image_id=$imageId;tag=$tagName");
-    }
-
-    /**
-     * @param list<int> $values
-     * @return array{0: list<string>, 1: array<string, int>}
-     */
-    private static function buildInClause(string $parameterPrefix, array $values): array
-    {
-        $placeholders = [];
-        $parameters = [];
-        foreach (array_values($values) as $index => $value) {
-            $parameterName = "{$parameterPrefix}_$index";
-            $placeholders[] = ":$parameterName";
-            $parameters[$parameterName] = $value;
-        }
-        return [$placeholders, $parameters];
     }
 }

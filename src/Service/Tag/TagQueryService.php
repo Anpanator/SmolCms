@@ -140,10 +140,7 @@ readonly class TagQueryService extends EntityService
      */
     public function getTagSummariesByIds(array $tagIds): array
     {
-        $tags = [];
-        foreach ($tagIds |> array_unique(...) |> array_values(...) |> array_chunk(?, 500) as $chunk) {
-            array_push($tags, ...$this->findTagsByIds($chunk));
-        }
+        $tags = $this->findTagsByIds($tagIds);
         if ($tags === []) {
             return [];
         }
@@ -229,19 +226,12 @@ readonly class TagQueryService extends EntityService
             return [];
         }
 
-        $parameters = ['query' => '%' . SqlHelper::escapeLikePattern($normalizedQuery) . '%'];
-        $reservedPlaceholders = [];
-        foreach (MetaTag::names() as $index => $reservedName) {
-            $parameterName = 'reserved_' . $index;
-            $reservedPlaceholders[] = ':' . $parameterName;
-            $parameters[$parameterName] = $reservedName;
-        }
-
         $criteria = new QueryCriteria();
-        $criteria->select(TagEntity::class)
-            ->andWhereRaw("name COLLATE NOCASE LIKE :query ESCAPE '\\'")
-            ->andWhereRaw('name COLLATE NOCASE NOT IN (' . implode(', ', $reservedPlaceholders) . ')')
-            ->withParameters($parameters)
+        $criteria->select(TagEntity::class);
+        $reservedPlaceholders = $criteria->addInListParameters('reserved', MetaTag::names());
+        $criteria->andWhereRaw("name COLLATE NOCASE LIKE :query ESCAPE '\\'")
+            ->andWhereRaw('name COLLATE NOCASE NOT IN (' . $reservedPlaceholders . ')')
+            ->withParameters(['query' => '%' . SqlHelper::escapeLikePattern($normalizedQuery) . '%'])
             ->orderByColumn('usage_count', QueryCriteria::ORDER_DESC)
             ->orderByRaw('name COLLATE NOCASE')
             ->orderByColumn('name')
@@ -265,17 +255,19 @@ readonly class TagQueryService extends EntityService
      */
     private function findTagsByIds(array $tagIds): array
     {
-        if ($tagIds === []) {
-            return [];
-        }
-        [$placeholders, $parameters] = $this->buildInClause('tag_id', $tagIds);
-        $criteria = new QueryCriteria();
-        $criteria->select(TagEntity::class)
-            ->andWhereRaw('id IN (' . implode(', ', $placeholders) . ')')
-            ->withParameters($parameters)
-            ->orderByRaw('name COLLATE NOCASE')
-            ->orderByColumn('name');
-        return $this->execute($criteria) ?? [];
+        $tags = $this->findAllByColumnValues(
+            TagEntity::class,
+            'id',
+            $tagIds,
+            static function (QueryCriteria $criteria): void {
+                $criteria->orderByRaw('name COLLATE NOCASE')
+                    ->orderByColumn('name');
+            },
+        );
+        usort($tags, static fn(TagEntity $a, TagEntity $b): int =>
+            strcasecmp($a->getName(), $b->getName())
+            ?: strcmp($a->getName(), $b->getName()));
+        return $tags;
     }
 
     /**
@@ -284,17 +276,19 @@ readonly class TagQueryService extends EntityService
      */
     private function findCategoriesByIds(array $categoryIds): array
     {
-        if ($categoryIds === []) {
-            return [];
-        }
-        [$placeholders, $parameters] = $this->buildInClause('category_id', $categoryIds);
-        $criteria = new QueryCriteria();
-        $criteria->select(TagCategoryEntity::class)
-            ->andWhereRaw('id IN (' . implode(', ', $placeholders) . ')')
-            ->withParameters($parameters)
-            ->orderByRaw('name COLLATE NOCASE')
-            ->orderByColumn('name');
-        return $this->execute($criteria) ?? [];
+        $categories = $this->findAllByColumnValues(
+            TagCategoryEntity::class,
+            'id',
+            $categoryIds,
+            static function (QueryCriteria $criteria): void {
+                $criteria->orderByRaw('name COLLATE NOCASE')
+                    ->orderByColumn('name');
+            },
+        );
+        usort($categories, static fn(TagCategoryEntity $a, TagCategoryEntity $b): int =>
+            strcasecmp($a->getName(), $b->getName())
+            ?: strcmp($a->getName(), $b->getName()));
+        return $categories;
     }
 
     /**
@@ -303,12 +297,7 @@ readonly class TagQueryService extends EntityService
      */
     private function findAssociationsByImageIds(array $imageIds): array
     {
-        [$placeholders, $parameters] = $this->buildInClause('image_id', $imageIds);
-        $criteria = new QueryCriteria();
-        $criteria->select(ImageTagEntity::class)
-            ->andWhereRaw('image_id IN (' . implode(', ', $placeholders) . ')')
-            ->withParameters($parameters);
-        return $this->execute($criteria) ?? [];
+        return $this->findAllByColumnValues(ImageTagEntity::class, 'image_id', $imageIds);
     }
 
     /**
@@ -353,21 +342,5 @@ readonly class TagQueryService extends EntityService
         }
         $criteria->andWhereRaw("name COLLATE NOCASE LIKE :query ESCAPE '\\'")
             ->withParameters(['query' => '%' . SqlHelper::escapeLikePattern($query) . '%']);
-    }
-
-    /**
-     * @param list<int> $values
-     * @return array{0: list<string>, 1: array<string, int>}
-     */
-    private static function buildInClause(string $parameterPrefix, array $values): array
-    {
-        $placeholders = [];
-        $parameters = [];
-        foreach (array_values($values) as $index => $value) {
-            $parameterName = "{$parameterPrefix}_$index";
-            $placeholders[] = ":$parameterName";
-            $parameters[$parameterName] = $value;
-        }
-        return [$placeholders, $parameters];
     }
 }

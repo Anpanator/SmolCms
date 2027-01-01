@@ -12,9 +12,9 @@ use SmolCms\Exception\InvalidStateException;
  * `OR`, so a flat sequence such as `AND a, OR b` is evaluated as `a OR b`.
  * Use {@see andWhereGroup()} / {@see orWhereGroup()} whenever an `OR` must
  * stay scoped to a subset of the conditions. Prefer the typed helpers
- * ({@see andWhereColumn()}, {@see orWhereColumn()}, {@see orderByColumn()});
- * the `*Raw` methods are an explicit escape hatch for SQL fragments the typed
- * helpers cannot express.
+ * ({@see andWhereColumn()}, {@see orWhereColumn()}, {@see andWhereIn()},
+ * {@see orderByColumn()}); the `*Raw` methods are an explicit escape hatch for
+ * SQL fragments the typed helpers cannot express.
  *
  * The former `KEY_AND`/`KEY_OR` single-letter condition keys were intentionally
  * replaced by named `connector` entries; {@see getWhereConditions()} exposes
@@ -33,8 +33,16 @@ class QueryCriteria
     public const CONDITION_TYPE_COLUMN = 'column';
     public const CONDITION_TYPE_RAW = 'raw';
     public const CONDITION_TYPE_GROUP = 'group';
+    public const CONDITION_TYPE_IN = 'in';
 
     public const PARAMETER_NAME_PATTERN = '/^[A-Za-z_][A-Za-z0-9_]*$/';
+
+    /**
+     * Maximum number of values accepted by one IN-list predicate or raw IN-list
+     * parameter set. A single query cannot be chunked by the builder, so callers
+     * with larger lists must split them into separate queries.
+     */
+    public const MAX_IN_LIST_SIZE = 500;
 
     public const OPERATOR_EQUALS = '=';
     public const OPERATOR_NOT_EQUALS = '<>';
@@ -71,12 +79,20 @@ class QueryCriteria
     private string $mainEntity;
     /**
      * Each entry names its connector (`AND`/`OR`) and condition type (`column`,
-     * `raw`, or `group`). Groups nest another list of the same shape.
+     * `in`, `raw`, or `group`). Groups nest another list of the same shape.
      *
      * @var list<array<string, mixed>>
      */
     private array $whereConditions = [];
     private array $parameters = [];
+    /**
+     * Generated parameter values for typed IN predicates and raw IN-list
+     * fragments, keyed by parameter name. Kept separate from explicit
+     * withParameters() values so replacing the explicit map does not drop them.
+     *
+     * @var array<string, scalar|null>
+     */
+    private array $inListParameters = [];
     /** @var list<string>|null Columns to assign for an UPDATE; null means every mapped column. */
     private ?array $updateFields = null;
     /** @var array{targetEntity: class-string, columns: list<string>}|null */
@@ -179,10 +195,57 @@ class QueryCriteria
     }
 
     /**
+     * Adds a typed `column IN (...)` predicate combined with `AND`.
+     *
+     * The column is validated against the main entity by the query builder.
+     * The list must be non-empty and contain at most MAX_IN_LIST_SIZE scalar or
+     * null values. Each value gets its own named parameter
+     * (`$parameterPrefix_0`, `$parameterPrefix_1`, ...), bound with its native
+     * PHP type. Larger lists must be queried in chunks by the caller.
+     *
+     * @param list<scalar|null> $values
+     */
+    public function andWhereIn(string $column, array $values, string $parameterPrefix): static
+    {
+        return $this->addInCondition(self::CONNECTOR_AND, $column, $values, $parameterPrefix);
+    }
+
+    /**
+     * Adds a typed `column IN (...)` predicate combined with `OR`.
+     *
+     * @param list<scalar|null> $values
+     * @see andWhereIn()
+     */
+    public function orWhereIn(string $column, array $values, string $parameterPrefix): static
+    {
+        $this->assertNotFirstCondition('orWhereIn');
+        return $this->addInCondition(self::CONNECTOR_OR, $column, $values, $parameterPrefix);
+    }
+
+    /**
+     * Registers a validated IN-list parameter set for a raw SQL fragment and
+     * returns its comma-separated placeholders.
+     *
+     * Use this only when the list belongs to a subquery or expression that the
+     * typed predicate cannot express. The same value rules, parameter naming,
+     * duplicate checks, and size limit as {@see andWhereIn()} apply.
+     *
+     * @param list<scalar|null> $values
+     * @return string Comma-separated named placeholders, e.g. `:prefix_0, :prefix_1`.
+     */
+    public function addInListParameters(string $parameterPrefix, array $values): string
+    {
+        $names = $this->registerInListParameters($parameterPrefix, $values);
+        return $names
+            |> array_map(static fn(string $name): string => ':' . $name, ?)
+            |> implode(', ', ?);
+    }
+
+    /**
      * Adds a raw SQL fragment combined with `AND`.
      *
      * @internal Escape hatch for complex SQL (subqueries, collations, escape
-     *           clauses, and parameter lists). Prefer andWhereColumn().
+     *           clauses). Prefer andWhereColumn() or andWhereIn().
      */
     public function andWhereRaw(string $condition): static
     {
@@ -244,6 +307,11 @@ class QueryCriteria
     public function replaceParameters(array $params): static
     {
         $this->validateParameters($params);
+        foreach (array_keys($params) as $name) {
+            if (array_key_exists($name, $this->inListParameters)) {
+                throw new InvalidStateException("Duplicate query parameter name: $name");
+            }
+        }
         $this->parameters = $params;
         return $this;
     }
@@ -334,7 +402,7 @@ class QueryCriteria
 
     public function getParameters(): array
     {
-        return $this->parameters;
+        return array_merge($this->parameters, $this->inListParameters);
     }
 
     public function getOffset(): ?int
@@ -365,6 +433,65 @@ class QueryCriteria
         return $this;
     }
 
+    /**
+     * @param list<scalar|null> $values
+     */
+    private function addInCondition(
+        string $connector,
+        string $column,
+        array $values,
+        string $parameterPrefix,
+    ): static {
+        $parameterNames = $this->registerInListParameters($parameterPrefix, $values);
+        $this->whereConditions[] = [
+            'connector' => $connector,
+            'type' => self::CONDITION_TYPE_IN,
+            'column' => $column,
+            'parameters' => $parameterNames,
+        ];
+        return $this;
+    }
+
+    /**
+     * @param list<scalar|null> $values
+     * @return list<string>
+     */
+    private function registerInListParameters(string $parameterPrefix, array $values): array
+    {
+        if (preg_match(self::PARAMETER_NAME_PATTERN, $parameterPrefix) !== 1) {
+            throw new InvalidStateException("Invalid query parameter prefix: $parameterPrefix");
+        }
+        $values = array_values($values);
+        if ($values === []) {
+            throw new InvalidStateException('An IN condition needs at least one value.');
+        }
+        if (count($values) > self::MAX_IN_LIST_SIZE) {
+            throw new InvalidStateException(
+                'An IN condition supports at most ' . self::MAX_IN_LIST_SIZE . ' values; chunk larger lists.'
+            );
+        }
+
+        $parameterNames = [];
+        $newParameters = [];
+        foreach ($values as $index => $value) {
+            $parameterName = $parameterPrefix . '_' . $index;
+            if (!is_scalar($value) && $value !== null) {
+                throw new InvalidStateException("Query parameter $parameterName must be scalar or null.");
+            }
+            if (array_key_exists($parameterName, $this->parameters)
+                || array_key_exists($parameterName, $this->inListParameters)
+                || array_key_exists($parameterName, $newParameters)) {
+                throw new InvalidStateException("Duplicate query parameter name: $parameterName");
+            }
+            $parameterNames[] = $parameterName;
+            $newParameters[$parameterName] = $value;
+        }
+        foreach ($newParameters as $parameterName => $value) {
+            $this->inListParameters[$parameterName] = $value;
+        }
+        return $parameterNames;
+    }
+
     private function addRawCondition(string $connector, string $condition): void
     {
         if (trim($condition) === '') {
@@ -383,6 +510,15 @@ class QueryCriteria
         $builder($group);
         if ($group->whereConditions === []) {
             throw new InvalidStateException('A where group must contain at least one condition.');
+        }
+        foreach (array_keys($group->inListParameters) as $parameterName) {
+            if (array_key_exists($parameterName, $this->parameters)
+                || array_key_exists($parameterName, $this->inListParameters)) {
+                throw new InvalidStateException("Duplicate query parameter name: $parameterName");
+            }
+        }
+        foreach ($group->inListParameters as $parameterName => $value) {
+            $this->inListParameters[$parameterName] = $value;
         }
         $this->whereConditions[] = [
             'connector' => $connector,
