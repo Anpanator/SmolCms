@@ -237,17 +237,17 @@ class ImageTagControllerTest extends FunctionalTestCase
             $this->tagAssociationService,
             new ImageTagMutationPolicy(),
         );
-        $pauseRan = false;
+        $pauseCount = 0;
         $transactionAtPause = null;
         $this->pausingTagAssociationService
             ->method('addTagsToImageWithChanges')
             ->willReturnCallback(
                 function (int $imageId, array $tagNames, ?int $actorId) use (
                     $owner,
-                    &$pauseRan,
+                    &$pauseCount,
                     &$transactionAtPause,
                 ): array {
-                    $pauseRan = true;
+                    $pauseCount++;
                     $transactionAtPause = $this->pdo->inTransaction();
                     self::assertTrue(
                         $this->tagAssociationService->removeTagFromImage($imageId, 'tagme', $owner->getId()),
@@ -269,7 +269,7 @@ class ImageTagControllerTest extends FunctionalTestCase
         $response = $controller->addAction(new ImageTagsRequest($rawRequest, $imageId, 'tagme'));
 
         self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
-        self::assertTrue($pauseRan, 'The competing removal must run at the paused service entry.');
+        self::assertSame(1, $pauseCount, 'The competing removal must run once at the paused service entry.');
         self::assertFalse($transactionAtPause, 'The pause must precede the stale write transaction.');
         self::assertNotContains('tagme', $this->tagAssociationService->getTagsForImage($imageId));
         self::assertSame(10, $this->tagAssociationService->countTagsForImage($imageId));
@@ -312,17 +312,17 @@ class ImageTagControllerTest extends FunctionalTestCase
             $this->tagAssociationService,
             new ImageTagMutationPolicy(),
         );
-        $pauseRan = false;
+        $pauseCount = 0;
         $transactionAtPause = null;
         $this->pausingTagAssociationService
             ->method('removeTagFromImage')
             ->willReturnCallback(
                 function (int $imageId, string $tagName, ?int $actorId) use (
                     $owner,
-                    &$pauseRan,
+                    &$pauseCount,
                     &$transactionAtPause,
                 ): bool {
-                    $pauseRan = true;
+                    $pauseCount++;
                     $transactionAtPause = $this->pdo->inTransaction();
                     self::assertTrue(
                         $this->tagAssociationService->removeTagFromImage($imageId, 'tagme', $owner->getId()),
@@ -344,7 +344,7 @@ class ImageTagControllerTest extends FunctionalTestCase
         $response = $controller->removeAction(new ImageTagRemoveRequest($rawRequest, $imageId, $ordinaryTags[0]));
 
         self::assertSame(HttpStatus::FORBIDDEN, $response->getStatus());
-        self::assertTrue($pauseRan, 'The competing tagme removal must run at the paused service entry.');
+        self::assertSame(1, $pauseCount, 'The competing tagme removal must run once at the paused service entry.');
         self::assertFalse($transactionAtPause, 'The pause must precede the stale removal transaction.');
         $remainingTags = $this->tagAssociationService->getTagsForImage($imageId);
         self::assertEqualsCanonicalizing($ordinaryTags, $remainingTags);
