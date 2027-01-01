@@ -24,6 +24,7 @@ import {isAbortError} from './api.js';
  *   onActionError?: (error: *, action: string, item: *) => void,
  *   setActionsDisabled?: (disabled: boolean) => void,
  *   shouldCacheDetails?: (details: object, item: *) => boolean,
+ *   shouldUseCachedDetails?: (item: *, details: object) => boolean,
  *   shouldEvictDetails?: (item: *, remainingItems: Array<*>) => boolean,
  *   signal?: AbortSignal|null,
  * }} options
@@ -50,6 +51,7 @@ export function createModerationQueue({
     onActionError = () => {},
     setActionsDisabled = () => {},
     shouldCacheDetails = (details) => Boolean(details?.downloadSrc),
+    shouldUseCachedDetails = () => true,
     shouldEvictDetails = () => true,
     signal = null,
 }) {
@@ -79,6 +81,8 @@ export function createModerationQueue({
 
     async function load() {
         const request = ++queueRequestId;
+        detailRequestId++;
+        loadingImageId = null;
         try {
             const loadedItems = await fetchQueue({signal});
             if (isStale() || request !== queueRequestId) {
@@ -131,7 +135,7 @@ export function createModerationQueue({
 
         const imageId = getImageId(item);
         const cachedDetails = imageDetails.get(imageId);
-        if (cachedDetails) {
+        if (cachedDetails && shouldUseCachedDetails(item, cachedDetails)) {
             onDetailsLoaded(item, cachedDetails);
             return;
         }

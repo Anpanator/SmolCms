@@ -245,6 +245,84 @@ export async function testMissingImageDetailResponseShowsMessageAndRestoresActio
     }
 }
 
+export async function testRefreshedMissingImageDoesNotReuseCachedDetails() {
+    let queueLoads = 0;
+    let approvalCalls = 0;
+    const {view, restore} = await createViewWith(500, (url) => {
+        if (url === QUEUE_URL) {
+            queueLoads++;
+            return {
+                status: 200,
+                body: {suggestions: [{...QUEUE.suggestions[0], imageExists: queueLoads === 1}]},
+            };
+        }
+        if (url === '/api/tag-suggestions/approve?id=21') {
+            approvalCalls++;
+            return {status: 400, body: null};
+        }
+        return undefined;
+    });
+    try {
+        assertEqual(view.querySelector('.review-image')?.getAttribute('src'), DETAILS[7].downloadSrc);
+        view.querySelector('.review-actions [data-action="approve"]').click();
+        await settle();
+
+        assertEqual(queueLoads, 2);
+        assertEqual(approvalCalls, 1);
+        assertEqual(view.querySelector('.image-processing')?.textContent, 'image deleted/missing');
+        assertTrue(view.querySelector('.review-image') === null);
+        assertTrue(view.querySelector('.review-actions [data-action="approve"]').disabled);
+        assertTrue(pressKey(view, 'Enter').defaultPrevented);
+        await settle();
+        assertEqual(approvalCalls, 1, 'a refreshed missing image must not be approvable');
+    } finally {
+        restore();
+    }
+}
+
+export async function testReselectionAfterMissingDetailKeepsApprovalDisabledDuringRetry() {
+    let detailCalls = 0;
+    let resolveRetry;
+    const retryResponse = new Promise((resolve) => {
+        resolveRetry = resolve;
+    });
+    const missingSuggestion = {...QUEUE.suggestions[0], imageId: 999};
+    const {view, fetchMock, restore} = await createViewWith(500, (url) => {
+        if (url === QUEUE_URL) {
+            return {status: 200, body: {suggestions: [missingSuggestion]}};
+        }
+        if (url === '/api/image/detail?id=999') {
+            detailCalls++;
+            return detailCalls === 1 ? {status: 404, body: null} : retryResponse;
+        }
+        return undefined;
+    });
+    try {
+        assertEqual(view.querySelector('.image-processing')?.textContent, 'image deleted/missing');
+        assertTrue(view.querySelector('.review-actions [data-action="approve"]').disabled);
+
+        view.querySelector('.tag-queue-select[data-suggestion-id="21"]').click();
+        assertEqual(detailCalls, 2);
+        assertTrue(view.querySelector('.review-actions [data-action="approve"]').disabled);
+        assertTrue(pressKey(view, 'Enter').defaultPrevented);
+        await settle();
+        view.querySelector('.review-actions [data-action="approve"]').click();
+        await settle();
+        assertTrue(!fetchMock.calls.some((call) => call.url === '/api/tag-suggestions/approve?id=21'));
+
+        resolveRetry({
+            status: 200,
+            body: {image: {...DETAILS[7], id: 999, downloadSrc: '/api/image/download?name=valid.webp'}},
+        });
+        await settle();
+        assertEqual(view.querySelector('.review-image')?.getAttribute('src'), '/api/image/download?name=valid.webp');
+        assertTrue(!view.querySelector('.review-actions [data-action="approve"]').disabled);
+    } finally {
+        resolveRetry({status: 404, body: null});
+        restore();
+    }
+}
+
 export async function testTagQueueReusesImageDetailsWhileSuggestionsShareAnImage() {
     let detailCalls = 0;
     const sharedImageSuggestions = {
