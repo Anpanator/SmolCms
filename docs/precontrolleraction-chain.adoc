@@ -36,9 +36,11 @@ are checked both before lookups and inside the write transaction. See
 <<_security_considerations>> and <<_error_handling_and_responses>>.
 
 The content-type check rejects non-JSON API bodies with `415`. Request mapping
-prefers POST values over query values; `#[FromQuery]` restricts a parameter to
-the query string, `#[FromFiles]` maps the upload array, and `#[FromBody]` maps
-the whole parsed request body array. Mapping or validation failures return
+prefers present POST keys over query keys, even when the POST value is `null`;
+`#[FromQuery]` restricts a parameter to the query string, `#[FromFiles]` maps
+the upload array, and `#[FromBody]` maps the whole parsed request body array.
+Absent optional constructor parameters keep their class defaults, while absent
+required parameters are mapped as `null`. Mapping or validation failures return
 `400`.
 
 When changing the order, update both

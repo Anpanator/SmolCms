@@ -12,6 +12,7 @@ use SmolCms\Data\Request\Attribute\FromFiles;
 use SmolCms\Data\Request\Attribute\FromQuery;
 use SmolCms\Data\Request\EmptyRequest;
 use SmolCms\Data\Request\Request;
+use SmolCms\Data\Request\ShareLink\CreateShareLinkRequest;
 use SmolCms\Data\Request\ValidatedRequest;
 use SmolCms\Exception\BadRequestException;
 use SmolCms\Service\Core\RequestMapper;
@@ -184,6 +185,83 @@ class RequestMapperTest extends SimpleTestCase
         self::assertSame('query-id', $result->id);
     }
 
+    public function testMapRequest_explicitNullPostValueOverridesQueryAndDefault(): void
+    {
+        $request = $this->createRequest(
+            postParams: ['labeledName' => null],
+            getParams: ['labeledName' => 'from-query'],
+        );
+
+        $result = $this->requestMapper->mapRequest($request, new TestController(), 'defaultsAction');
+
+        self::assertInstanceOf(DefaultsTestRequest::class, $result);
+        self::assertNull($result->labeledName);
+    }
+
+    public function testMapRequest_explicitNullQueryValueIsNotReplacedByDefault(): void
+    {
+        $request = $this->createRequest(
+            postParams: ['queryValue' => 'from-body'],
+            getParams: ['queryValue' => null],
+        );
+
+        $result = $this->requestMapper->mapRequest($request, new TestController(), 'defaultsAction');
+
+        self::assertInstanceOf(DefaultsTestRequest::class, $result);
+        self::assertNull($result->queryValue);
+    }
+
+    public function testMapRequest_explicitNullFallbackQueryValueIsNotReplacedByDefault(): void
+    {
+        $request = $this->createRequest(getParams: ['labeledName' => null]);
+
+        $result = $this->requestMapper->mapRequest($request, new TestController(), 'defaultsAction');
+
+        self::assertInstanceOf(DefaultsTestRequest::class, $result);
+        self::assertNull($result->labeledName);
+    }
+
+    public function testMapRequest_absentOptionalParametersUseConstructorDefaults(): void
+    {
+        $request = $this->createRequest();
+
+        $result = $this->requestMapper->mapRequest($request, new TestController(), 'defaultsAction');
+
+        self::assertInstanceOf(DefaultsTestRequest::class, $result);
+        self::assertSame('default-name', $result->labeledName);
+        self::assertSame('default-query', $result->queryValue);
+    }
+
+    public function testMapRequest_createShareLinkRequestUsesPermanentDefault(): void
+    {
+        $request = $this->createRequest(postParams: [
+            'page' => 'expense_calculator',
+            'parameters' => ['calculation' => '1'],
+        ]);
+
+        $result = $this->requestMapper->mapRequest($request, new TestController(), 'createShareLinkAction');
+
+        self::assertInstanceOf(CreateShareLinkRequest::class, $result);
+        self::assertFalse($result->permanent);
+        self::assertNull($result->name);
+    }
+
+    public function testMapRequest_throwsBadRequestExceptionOnWrongTypeForDefaultedBodyParameter(): void
+    {
+        $request = $this->createRequest(postParams: ['labeledName' => ['not-a-string']]);
+
+        $this->expectException(BadRequestException::class);
+        $this->requestMapper->mapRequest($request, new TestController(), 'defaultsAction');
+    }
+
+    public function testMapRequest_throwsBadRequestExceptionOnWrongTypeForQueryParameter(): void
+    {
+        $request = $this->createRequest(getParams: ['queryValue' => ['not-a-string']]);
+
+        $this->expectException(BadRequestException::class);
+        $this->requestMapper->mapRequest($request, new TestController(), 'defaultsAction');
+    }
+
     public function testMapRequest_mapsEmptyRequestUsingInheritedConstructor(): void
     {
         $request = $this->createRequest();
@@ -349,6 +427,18 @@ readonly class BodyTestRequest extends ValidatedRequest
     }
 }
 
+readonly class DefaultsTestRequest extends ValidatedRequest
+{
+    public function __construct(
+        Request $rawRequest,
+        public ?string $labeledName = 'default-name',
+        #[FromQuery]
+        public ?string $queryValue = 'default-query',
+    ) {
+        parent::__construct($rawRequest);
+    }
+}
+
 class PlainObject
 {
 }
@@ -392,6 +482,14 @@ class TestController
     }
 
     public function bodyAction(BodyTestRequest $request): void
+    {
+    }
+
+    public function defaultsAction(DefaultsTestRequest $request): void
+    {
+    }
+
+    public function createShareLinkAction(CreateShareLinkRequest $request): void
     {
     }
 

@@ -6,6 +6,7 @@ namespace SmolCms\Service\Core;
 use ReflectionClass;
 use ReflectionException;
 use ReflectionNamedType;
+use ReflectionParameter;
 use RuntimeException;
 use SmolCms\Data\Request\Attribute\FromBody;
 use SmolCms\Data\Request\Attribute\FromFiles;
@@ -34,8 +35,10 @@ readonly class RequestMapper
      * Scans the passed handler method for parameters extending the ValidatedRequest class and maps request parameters
      * of the same name into it.
      *
-     * POST parameters have priority over GET parameters unless a constructor parameter uses #[FromQuery].
-     * Uploaded files are mapped only to constructor parameters marked #[FromFiles].
+     * Present POST keys have priority over GET keys unless a constructor parameter uses #[FromQuery];
+     * an explicit null POST value still takes priority over a GET value. Absent optional constructor
+     * parameters keep their class defaults. Uploaded files are mapped only to constructor parameters
+     * marked #[FromFiles].
      *
      * If the handler method has a parameter of the type Request (which contains raw data), it will not map anything
      * and instead return the unmapped request object that was passed to it.
@@ -78,20 +81,14 @@ readonly class RequestMapper
             if ($name === self::RAW_REQUEST_PARAM_NAME) {
                 continue;
             }
-            if ($paramToMap->getAttributes(FromFiles::class) !== []) {
-                $mappedParams[$name] = $request->files;
-                continue;
+            [$hasValue, $value] = $this->resolveParameterValue($request, $paramToMap, $name);
+            if (!$hasValue) {
+                if ($paramToMap->isOptional()) {
+                    continue;
+                }
+                $value = null;
             }
-            if ($paramToMap->getAttributes(FromBody::class) !== []) {
-                $mappedParams[$name] = $request->postParams;
-                continue;
-            }
-            if ($paramToMap->getAttributes(FromQuery::class) !== []) {
-                $mappedParams[$name] = $request->getParams[$name] ?? null;
-                continue;
-            }
-            // POST params have higher priority in case of name conflicts, unless FromQuery attribute was set.
-            $mappedParams[$name] = $request->postParams[$name] ?? $request->getParams[$name] ?? null;
+            $mappedParams[$name] = $value;
         }
 
         $class = $refClassOfClassToMap->getName();
@@ -105,6 +102,51 @@ readonly class RequestMapper
             );
         }
         return $mappedRequest;
+    }
+
+    /**
+     * Resolves a constructor parameter from the request and reports whether a
+     * source supplied a value. Key presence selects the source, so an explicit
+     * null body value is not replaced by a query value.
+     *
+     * @return array{bool, mixed}
+     */
+    private function resolveParameterValue(
+        Request $request,
+        ReflectionParameter $parameter,
+        string $name,
+    ): array {
+        if ($parameter->getAttributes(FromFiles::class) !== []) {
+            return $request->files === null
+                ? [false, null]
+                : [true, $request->files];
+        }
+        if ($parameter->getAttributes(FromBody::class) !== []) {
+            return $request->postParams === null
+                ? [false, null]
+                : [true, $request->postParams];
+        }
+        if ($parameter->getAttributes(FromQuery::class) !== []) {
+            return self::findParameter($request->getParams, $name);
+        }
+        // POST params have higher priority in case of name conflicts, unless the FromQuery attribute was set.
+        $postValue = self::findParameter($request->postParams, $name);
+        return $postValue[0]
+            ? $postValue
+            : self::findParameter($request->getParams, $name);
+    }
+
+    /**
+     * @param array<array-key, mixed>|null $params
+     * @return array{bool, mixed}
+     */
+    private static function findParameter(?array $params, string $name): array
+    {
+        if ($params !== null && array_key_exists($name, $params)) {
+            return [true, $params[$name]];
+        }
+
+        return [false, null];
     }
 
     private function getTopAncestor(ReflectionClass $reflectionClass): ReflectionClass
