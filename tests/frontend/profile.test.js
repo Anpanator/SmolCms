@@ -374,6 +374,103 @@ export async function testProfileGeneratesAndShowsApiKeyOnce() {
     }
 }
 
+export async function testProfileApiKeyGenerationWithoutEnrolledSecondFactorSkipsReauth() {
+    const mounted = await mountWebAuthnProfile({
+        user: testUser({accessLevel: 400}),
+        apiKeyHandler: () => ({status: 201, body: {apiKey: 'generated-secret-key'}}),
+        reauthOptions: {status: 200, body: {secondFactorRequired: false}},
+    });
+    const {view, fetchMock, restore} = mounted;
+    try {
+        await settle();
+        view.querySelector('.profile-api-key-generate-button').click();
+        await settle(30);
+
+        assertEqual(
+            fetchMock.calls.filter((call) => call.url === RoutePath.API_REAUTH_OPTIONS).length,
+            0,
+            'an authorized operation without an enrolled second factor must not prompt',
+        );
+        assertEqual(view.querySelector('.profile-api-key-value')?.textContent, 'generated-secret-key');
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+    } finally {
+        restore();
+    }
+}
+
+export async function testProfileApiKeyGenerationRetriesAfterWebAuthnReauth() {
+    const fake = createFakeCredentialProvider({onGet: () => assertionCredential('credential-1')});
+    let postRequests = 0;
+    const mounted = await mountWebAuthnProfile({
+        user: testUser({accessLevel: 400}),
+        credentialProvider: fake.provider,
+        apiKeyHandler: () => {
+            postRequests++;
+            return postRequests === 1
+                ? {status: 428, body: null}
+                : {status: 201, body: {apiKey: 'generated-secret-key'}};
+        },
+        reauthOptions: webAuthnReauthOptions(),
+    });
+    const {view, fetchMock, restore} = mounted;
+    try {
+        await settle();
+        view.querySelector('.profile-api-key-generate-button').click();
+        const modal = await waitForReauthModal();
+        await submitReauthPassword(modal);
+
+        assertEqual(postRequests, 2, 'the API key mutation should retry once after re-authentication');
+        assertEqual(fake.getCalls.length, 1, 'the enrolled second factor should request a WebAuthn assertion');
+        assertEqual(view.querySelector('.profile-api-key-value')?.textContent, 'generated-secret-key');
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+        const reauthCall = fetchMock.calls.find((call) => call.url === RoutePath.API_REAUTH);
+        assertTrue(reauthCall !== undefined, 'the shared re-authentication endpoint should be called');
+        const payload = JSON.parse(reauthCall.options.body);
+        assertEqual(payload.password, 'correct-password-123');
+        assertEqual(payload.credential.id, 'credential-1');
+    } finally {
+        restore();
+    }
+}
+
+export async function testProfileApiKeyDeletionRetriesAfterWebAuthnReauth() {
+    const fake = createFakeCredentialProvider({onGet: () => assertionCredential('credential-1')});
+    let deleteRequests = 0;
+    const mounted = await mountWebAuthnProfile({
+        user: testUser({accessLevel: 400}),
+        profile: {
+            status: 200,
+            body: {approvedTagSuggestions: 3, recentUploads: [], hasApiKey: true},
+        },
+        credentialProvider: fake.provider,
+        apiKeyHandler: () => {
+            deleteRequests++;
+            return deleteRequests === 1 ? {status: 428, body: null} : {status: 204, body: null};
+        },
+        reauthOptions: webAuthnReauthOptions(),
+    });
+    const {view, restore} = mounted;
+    try {
+        await settle();
+        view.querySelector('.profile-api-key-delete-button').click();
+        const confirmDialog = document.querySelector('.modal-backdrop');
+        assertTrue(confirmDialog !== null, 'deletion should retain its destructive confirmation');
+        confirmDialog.querySelector('.modal-actions .button--primary').click();
+        await settle(5);
+        const modal = await waitForReauthModal();
+        assertTrue(modal.querySelector('form.reauth-form') !== null, 'the re-authentication prompt should open');
+        await submitReauthPassword(modal);
+
+        assertEqual(deleteRequests, 2, 'deletion should retry once after re-authentication');
+        assertEqual(fake.getCalls.length, 1);
+        assertEqual(view.querySelector('.profile-api-key-generate-button')?.textContent, 'Generate API key');
+        assertTrue(view.querySelector('.profile-api-key-delete-button')?.hidden);
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+    } finally {
+        restore();
+    }
+}
+
 function apiKeyPostCalls(fetchMock) {
     return fetchMock.calls.filter(
         (call) => call.url === '/api/profile/api-key' && call.options.method === 'POST',
@@ -1183,6 +1280,22 @@ function assertionCredential(id = 'credential-1') {
     };
 }
 
+function webAuthnReauthOptions() {
+    return {
+        status: 200,
+        body: {
+            secondFactorRequired: true,
+            publicKey: {
+                challenge: 'CgsM',
+                rpId: 'localhost',
+                timeout: 60000,
+                userVerification: 'preferred',
+                allowCredentials: [{id: 'AQID', type: 'public-key', transports: ['usb']}],
+            },
+        },
+    };
+}
+
 function webauthnRegistrationOptions(challenge = 'AQIDBA') {
     return {
         challenge,
@@ -1234,6 +1347,7 @@ async function mountWebAuthnProfile({
     optionsHandler = null,
     registerHandler = null,
     deleteHandler = null,
+    apiKeyHandler = null,
     reauthOptions = {status: 200, body: {secondFactorRequired: false}},
     reauthHandler = null,
     passwordHandler = null,
@@ -1274,6 +1388,14 @@ async function mountWebAuthnProfile({
         if (url.startsWith(`${RoutePath.API_PROFILE_WEBAUTHN}/`) && method === 'DELETE') {
             const id = decodeURIComponent(url.slice(`${RoutePath.API_PROFILE_WEBAUTHN}/`.length));
             return deleteHandler !== null ? deleteHandler(id, options) : {status: 204, body: null};
+        }
+        if (url === RoutePath.API_PROFILE_API_KEY_POST && method === 'POST') {
+            return apiKeyHandler !== null
+                ? apiKeyHandler(options)
+                : {status: 201, body: {apiKey: 'generated-secret-key'}};
+        }
+        if (url === RoutePath.API_PROFILE_API_KEY_DELETE && method === 'DELETE') {
+            return apiKeyHandler !== null ? apiKeyHandler(options) : {status: 204, body: null};
         }
         if (url === RoutePath.API_REAUTH_OPTIONS && method === 'POST') {
             return typeof reauthOptions === 'function' ? reauthOptions(options) : reauthOptions;

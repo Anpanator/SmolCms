@@ -80,7 +80,7 @@ export function createProfileView({
         ? createWebAuthnSection({session, signal, credentialProvider})
         : null;
     const apiKeySection = hasAccessLevel(user, AccessLevel.WIZARD)
-        ? createApiKeySection({signal})
+        ? createApiKeySection({session, signal, credentialProvider})
         : null;
 
     const form = el('form', {
@@ -456,7 +456,7 @@ function createBlacklistedTagsSection({signal}) {
     return {element, setTags, setLoadFailed, destroy: () => autocomplete.close()};
 }
 
-function createApiKeySection({signal}) {
+function createApiKeySection({session, signal, credentialProvider}) {
     const message = createMessageBox();
     const key = el('code', {className: 'profile-api-key-value'});
     const keyOutput = el('p', {
@@ -557,7 +557,10 @@ function createApiKeySection({signal}) {
             clearMessage(message);
             key.textContent = '';
             keyOutput.hidden = true;
-            const data = await postJson(RoutePath.API_PROFILE_API_KEY_POST, {});
+            const data = await executeWithReauth(
+                () => postJson(RoutePath.API_PROFILE_API_KEY_POST, {}),
+                {session, credentialProvider, signal},
+            );
             if (signal?.aborted) {
                 return;
             }
@@ -575,6 +578,10 @@ function createApiKeySection({signal}) {
                 : 'API key generated. Copy it now; it will only be shown once.', 'success');
         } catch (error) {
             if (signal?.aborted) {
+                return;
+            }
+            if (error instanceof ReauthError) {
+                showMessage(message, error.message);
                 return;
             }
             showMessage(message, messageForStatus(error?.status ?? 0));
@@ -602,7 +609,10 @@ function createApiKeySection({signal}) {
             }
 
             clearMessage(message);
-            await request(RoutePath.API_PROFILE_API_KEY_DELETE, {method: 'DELETE'});
+            await executeWithReauth(
+                () => request(RoutePath.API_PROFILE_API_KEY_DELETE, {method: 'DELETE'}),
+                {session, credentialProvider, signal},
+            );
             if (signal?.aborted) {
                 return;
             }
@@ -610,6 +620,10 @@ function createApiKeySection({signal}) {
             showMessage(message, 'API key deleted.', 'success');
         } catch (error) {
             if (signal?.aborted) {
+                return;
+            }
+            if (error instanceof ReauthError) {
+                showMessage(message, error.message);
                 return;
             }
             if (error?.status === 404) {

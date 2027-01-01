@@ -109,8 +109,10 @@ these controls and limitations before deploying it.
   user and logout generation, and clears on logout or user change. Gated
   handlers return an empty `428` without it. Currently the gate protects profile
   password changes and key registration and deletion, administrator key reset,
-  and login-name changes through user management. See
-  <<_webauthn_verification>>.
+  login-name changes through user management, and API-key generation, rotation,
+  and deletion when the user has an enrolled WebAuthn second factor. API-key
+  operations do not require a 2FA confirmation when no second factor is enrolled.
+  See <<_webauthn_verification>>.
 * Profile WebAuthn key management is session-only for the current user and
   rejects API keys. Multiple named keys can be registered per user; listing
   exposes only safe credential metadata. Registration and deletion require a

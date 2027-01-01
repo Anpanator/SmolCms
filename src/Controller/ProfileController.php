@@ -13,6 +13,7 @@ use SmolCms\Data\Request\IdRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
+use SmolCms\Service\Core\Authentication\ReauthenticationService;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\AuditLogQueryService;
@@ -21,20 +22,23 @@ use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Image\ImageQueryService;
+use SmolCms\Service\WebAuthn\WebAuthnCeremonyService;
 
 readonly class ProfileController
 {
     private const int RECENT_UPLOADS_LIMIT = 15;
 
     public function __construct(
-        private RequestIdentityService $requestIdentityService,
-        private TagApprovalService     $tagApprovalService,
-        private ImageQueryService      $imageQueryService,
-        private UserService            $userService,
-        private AuditLogQueryService   $auditLogQueryService,
-        private ApiKeyService          $apiKeyService,
-        private RateLimitService       $rateLimitService,
-        private GlobalSettingsService  $globalSettingsService,
+        private RequestIdentityService  $requestIdentityService,
+        private TagApprovalService      $tagApprovalService,
+        private ImageQueryService       $imageQueryService,
+        private UserService             $userService,
+        private AuditLogQueryService    $auditLogQueryService,
+        private ApiKeyService           $apiKeyService,
+        private RateLimitService        $rateLimitService,
+        private GlobalSettingsService   $globalSettingsService,
+        private ReauthenticationService $reauthenticationService,
+        private WebAuthnCeremonyService $webAuthnCeremonyService,
     )
     {
     }
@@ -59,6 +63,14 @@ readonly class ProfileController
     public function generateApiKeyAction(EmptyRequest $request): Response
     {
         $user = $this->requestIdentityService->requireUserData();
+        $reauthenticationRequired = $this->webAuthnCeremonyService->hasCredentials($user->id);
+        if ($reauthenticationRequired) {
+            $confirmationRequired = $this->reauthenticationService->requireFreshConfirmation();
+            if ($confirmationRequired !== null) {
+                return $confirmationRequired;
+            }
+        }
+
         $retryAfter = $this->rateLimitService->consume(
             'api-key:user:' . $user->id,
             $this->globalSettingsService->getRateLimitApiKeyMaxAttempts(),
@@ -73,14 +85,31 @@ readonly class ProfileController
                 headers: [HttpHeader::RETRY_AFTER->value => (string)$retryAfter],
             );
         }
-        return new JsonResponse(['apiKey' => $this->apiKeyService->generateForUser($user->id)], HttpStatus::CREATED);
+        $apiKey = $this->apiKeyService->generateForUser($user->id);
+        if ($reauthenticationRequired) {
+            $this->reauthenticationService->consumeConfirmation();
+        }
+
+        return new JsonResponse(['apiKey' => $apiKey], HttpStatus::CREATED);
     }
 
     #[Authenticated(AccessLevel::WIZARD)]
     public function deleteApiKeyAction(EmptyRequest $request): Response
     {
         $user = $this->requestIdentityService->requireUserData();
-        return ActionResultResponse::fromResult($this->apiKeyService->deleteForUser($user->id));
+        $reauthenticationRequired = $this->webAuthnCeremonyService->hasCredentials($user->id);
+        if ($reauthenticationRequired) {
+            $confirmationRequired = $this->reauthenticationService->requireFreshConfirmation();
+            if ($confirmationRequired !== null) {
+                return $confirmationRequired;
+            }
+        }
+
+        $deleted = $this->apiKeyService->deleteForUser($user->id);
+        if ($deleted && $reauthenticationRequired) {
+            $this->reauthenticationService->consumeConfirmation();
+        }
+        return ActionResultResponse::fromResult($deleted);
     }
 
     public function getUserAction(IdRequest $request): Response

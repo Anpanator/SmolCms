@@ -6,6 +6,7 @@ namespace SmolCms\Test\Controller;
 
 use DateTime;
 use PHPUnit\Framework\Attributes\DataProvider;
+use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
@@ -16,7 +17,9 @@ use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\RouteEnum;
 use SmolCms\Data\Persistence\TagApprovalEntity;
+use SmolCms\Data\Persistence\WebAuthnCredentialEntity;
 use SmolCms\Data\Request\Request;
+use SmolCms\Service\Core\Clock;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\AuditLogQueryService;
@@ -24,17 +27,22 @@ use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
+use SmolCms\Service\WebAuthn\Base64Url;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\LoginWithAccessLevel;
+use SmolCms\TestUtils\TestServices\ControllableClock;
 use SmolCms\TestUtils\UserFixtureTrait;
+use SmolCms\TestUtils\WebAuthnCredentialFixtureTrait;
+use SmolCms\TestUtils\WebAuthnTestUtils;
 
 class ProfileControllerTest extends FunctionalTestCase
 {
     use LoginWithAccessLevel;
     use UserFixtureTrait;
+    use WebAuthnCredentialFixtureTrait;
 
     #[Autowire]
     private SessionService $sessionService;
@@ -57,9 +65,28 @@ class ProfileControllerTest extends FunctionalTestCase
     #[Autowire]
     private ApiKeyService $apiKeyService;
 
+    #[Autowire]
+    private Clock $clock;
+
+    private ControllableClock $controllableClock;
+
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+        self::registerTestServices(
+            new Service(
+                identifier: Clock::class,
+                class: ControllableClock::class,
+            ),
+        );
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
+        self::assertInstanceOf(ControllableClock::class, $this->clock);
+        $this->controllableClock = $this->clock;
+        $this->controllableClock->setNow(new DateTime('2026-12-30 10:00:00'));
         ImageTestUtils::cleanImageDirs();
     }
 
@@ -115,7 +142,55 @@ class ProfileControllerTest extends FunctionalTestCase
         self::assertSame(['ai generated', 'rating: hardcore'], $body['blacklistedTags']);
     }
 
-    public function testApiKeyGenerationRequiresWizardAndReturnsEachNewKeyOnlyOnce(): void
+    public function testApiKeyOperationsWithoutEnrolledSecondFactorIgnoreConfirmationState(): void
+    {
+        $this->loginUserWithAccessLevel(
+            'api-key-no-2fa-' . bin2hex(random_bytes(5)),
+            'API Key Without 2FA',
+            AccessLevel::WIZARD,
+        );
+        $userId = $this->sessionService->getUserData()->id;
+        $otherUser = $this->createUserFixture(
+            'api-key-no-2fa-other-' . bin2hex(random_bytes(5)),
+            'Other API Key User',
+        );
+        $otherUserId = IdTestUtils::requireId($otherUser->getId());
+
+        $missing = $this->simulateApiKeyRequest();
+        self::assertSame(HttpStatus::CREATED, $missing->getStatus());
+        $firstKey = json_decode((string)$missing->getContent(), true, JSON_THROW_ON_ERROR)['apiKey'];
+
+        $this->sessionService->setWebAuthnReauthConfirmation($otherUserId);
+        $invalid = $this->simulateApiKeyRequest();
+        self::assertSame(HttpStatus::CREATED, $invalid->getStatus());
+        $secondKey = json_decode((string)$invalid->getContent(), true, JSON_THROW_ON_ERROR)['apiKey'];
+        self::assertNotSame($firstKey, $secondKey);
+        self::assertNull($this->apiKeyService->findUserDataByApiKey($firstKey));
+
+        $this->sessionService->setWebAuthnReauthConfirmation($userId);
+        $this->controllableClock->setNow(new DateTime('2026-12-30 10:05:00'));
+        $expired = $this->simulateApiKeyRequest();
+        self::assertSame(HttpStatus::CREATED, $expired->getStatus());
+        $thirdKey = json_decode((string)$expired->getContent(), true, JSON_THROW_ON_ERROR)['apiKey'];
+        self::assertNotSame($secondKey, $thirdKey);
+
+        $this->sessionService->setWebAuthnReauthConfirmation($userId);
+        $fresh = $this->simulateApiKeyRequest();
+        self::assertSame(HttpStatus::CREATED, $fresh->getStatus());
+        $fourthKey = json_decode((string)$fresh->getContent(), true, JSON_THROW_ON_ERROR)['apiKey'];
+        $reused = $this->simulateApiKeyRequest();
+        self::assertSame(HttpStatus::CREATED, $reused->getStatus());
+        $fifthKey = json_decode((string)$reused->getContent(), true, JSON_THROW_ON_ERROR)['apiKey'];
+        self::assertNotSame($fourthKey, $fifthKey);
+        self::assertSame($userId, $this->apiKeyService->findUserDataByApiKey($fifthKey)?->id);
+
+        $this->controllableClock->setNow(new DateTime('2026-12-30 10:10:00'));
+        $deleted = $this->simulateApiKeyRequest(method: HttpMethod::DELETE);
+        self::assertSame(HttpStatus::NO_CONTENT, $deleted->getStatus());
+        self::assertNull($this->apiKeyService->findUserDataByApiKey($fifthKey));
+    }
+
+    public function testApiKeyGenerationRequiresWizardFreshConfirmationAndReturnsEachNewKeyOnlyOnce(): void
     {
         $unauthorized = $this->simulateApiKeyRequest();
         self::assertSame(HttpStatus::UNAUTHORIZED, $unauthorized->getStatus());
@@ -134,6 +209,12 @@ class ProfileControllerTest extends FunctionalTestCase
             AccessLevel::WIZARD,
         );
         $userId = $this->sessionService->getUserData()->id;
+        $this->enrollWebAuthn($userId, 'generation');
+        $missingConfirmation = $this->simulateApiKeyRequest();
+        self::assertSame(HttpStatus::PRECONDITION_REQUIRED, $missingConfirmation->getStatus());
+        self::assertNull($this->apiKeyService->findForUser($userId));
+
+        $this->grantFreshConfirmation();
         $firstResponse = $this->simulateApiKeyRequest();
         self::assertSame(HttpStatus::CREATED, $firstResponse->getStatus());
         $firstKey = json_decode((string)$firstResponse->getContent(), true, JSON_THROW_ON_ERROR)['apiKey'];
@@ -145,16 +226,82 @@ class ProfileControllerTest extends FunctionalTestCase
             'the private profile should report the user’s API-key presence',
         );
 
+        $reusedConfirmation = $this->simulateApiKeyRequest();
+        self::assertSame(HttpStatus::PRECONDITION_REQUIRED, $reusedConfirmation->getStatus());
+        self::assertSame($userId, $this->apiKeyService->findUserDataByApiKey($firstKey)?->id);
+
+        $this->grantFreshConfirmation();
         $secondResponse = $this->simulateApiKeyRequest();
         self::assertSame(HttpStatus::CREATED, $secondResponse->getStatus());
         $secondKey = json_decode((string)$secondResponse->getContent(), true, JSON_THROW_ON_ERROR)['apiKey'];
         self::assertNotSame($firstKey, $secondKey);
         self::assertNull($this->apiKeyService->findUserDataByApiKey($firstKey));
         self::assertSame($userId, $this->apiKeyService->findUserDataByApiKey($secondKey)?->id);
+        self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
 
         $this->sessionService->destroySession();
         $apiKeyRequest = $this->simulateApiKeyRequest(['Authorization' => 'Bearer ' . $secondKey]);
         self::assertSame(HttpStatus::UNAUTHORIZED, $apiKeyRequest->getStatus());
+    }
+
+    public function testEnrolledWebAuthnMethodRequiresFreshAssertionForApiKeyGeneration(): void
+    {
+        $this->loginUserWithAccessLevel(
+            'api-key-webauthn-' . bin2hex(random_bytes(5)),
+            'API Key WebAuthn',
+            AccessLevel::WIZARD,
+        );
+        $userId = $this->sessionService->getUserData()->id;
+        $rawCredentialId = 'api-key-webauthn-success';
+        $this->enrollWebAuthn($userId, 'webauthn-success');
+
+        $missing = $this->simulateApiKeyRequest();
+        self::assertSame(HttpStatus::PRECONDITION_REQUIRED, $missing->getStatus());
+        self::assertNull($this->apiKeyService->findForUser($userId));
+
+        $passwordOnly = $this->postReauth('secure-password-123');
+        self::assertSame(HttpStatus::FORBIDDEN, $passwordOnly->getStatus());
+        self::assertNull($this->apiKeyService->findForUser($userId));
+
+        $optionsResponse = $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', port: 8443, path: RouteEnum::API_REAUTH_OPTIONS->path()),
+            method: HttpMethod::POST,
+            postParams: [],
+            contentType: 'application/json',
+            bodyPresent: true,
+        ));
+        self::assertSame(HttpStatus::OK, $optionsResponse->getStatus());
+        $options = json_decode((string)$optionsResponse->getContent(), true, JSON_THROW_ON_ERROR);
+        self::assertTrue($options['secondFactorRequired']);
+        $challenge = $options['publicKey']['challenge'];
+        $authData = WebAuthnTestUtils::assertionAuthenticatorData(1, 0x01);
+        $clientDataJson = WebAuthnTestUtils::clientDataJson('webauthn.get', $challenge);
+        $assertionResponse = WebAuthnTestUtils::assertionResponse(
+            $challenge,
+            'ES256',
+            $authData,
+            $clientDataJson,
+            $rawCredentialId,
+        );
+        $assertion = [
+            'id' => $assertionResponse->credentialId,
+            'rawId' => $assertionResponse->credentialId,
+            'type' => 'public-key',
+            'response' => [
+                'clientDataJSON' => $assertionResponse->clientDataJson,
+                'authenticatorData' => $assertionResponse->authenticatorData,
+                'signature' => $assertionResponse->signature,
+            ],
+        ];
+        $reauth = $this->postReauth('secure-password-123', $assertion);
+        self::assertSame(HttpStatus::NO_CONTENT, $reauth->getStatus());
+        self::assertTrue($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
+
+        $created = $this->simulateApiKeyRequest();
+        self::assertSame(HttpStatus::CREATED, $created->getStatus());
+        $apiKey = json_decode((string)$created->getContent(), true, JSON_THROW_ON_ERROR)['apiKey'];
+        self::assertSame($userId, $this->apiKeyService->findUserDataByApiKey($apiKey)?->id);
+        self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
     }
 
     public function testApiKeyGenerationReturnsTooManyRequestsAndAuditEntryAfterTheUserLimitIsExceeded(): void
@@ -166,16 +313,19 @@ class ProfileControllerTest extends FunctionalTestCase
         );
         $userId = $this->sessionService->getUserData()?->id;
         self::assertNotNull($userId);
+        $this->enrollWebAuthn($userId, 'rate-limit');
 
         for ($attempt = 0; $attempt < RATE_LIMIT_API_KEY_MAX_ATTEMPTS; $attempt++) {
+            $this->grantFreshConfirmation();
             $response = $this->simulateApiKeyRequest();
             self::assertSame(
                 HttpStatus::CREATED,
                 $response->getStatus(),
-                'requests up to the threshold must generate a key',
+                'confirmed requests up to the threshold must generate a key',
             );
         }
 
+        $this->grantFreshConfirmation();
         $response = $this->simulateApiKeyRequest();
 
         self::assertSame(HttpStatus::TOO_MANY_REQUESTS, $response->getStatus());
@@ -196,6 +346,7 @@ class ProfileControllerTest extends FunctionalTestCase
             'Other API Key Wizard',
             AccessLevel::WIZARD,
         );
+        $this->grantFreshConfirmation();
         self::assertSame(
             HttpStatus::CREATED,
             $this->simulateApiKeyRequest()->getStatus(),
@@ -219,9 +370,15 @@ class ProfileControllerTest extends FunctionalTestCase
         $loginName = 'api-key-delete-wizard-' . bin2hex(random_bytes(5));
         $this->loginUserWithAccessLevel($loginName, 'API Key Delete Wizard', AccessLevel::WIZARD);
         $userId = $this->sessionService->getUserData()->id;
+        $this->enrollWebAuthn($userId, 'deletion');
+        $this->grantFreshConfirmation();
         $keyResponse = $this->simulateApiKeyRequest();
         self::assertSame(HttpStatus::CREATED, $keyResponse->getStatus());
         $apiKey = json_decode((string)$keyResponse->getContent(), true, JSON_THROW_ON_ERROR)['apiKey'];
+
+        $missingConfirmation = $this->simulateApiKeyRequest(method: HttpMethod::DELETE);
+        self::assertSame(HttpStatus::PRECONDITION_REQUIRED, $missingConfirmation->getStatus());
+        self::assertSame($userId, $this->apiKeyService->findUserDataByApiKey($apiKey)?->id);
 
         $this->sessionService->destroySession();
         $apiKeyAuthenticated = $this->simulateApiKeyRequest(
@@ -231,15 +388,80 @@ class ProfileControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::UNAUTHORIZED, $apiKeyAuthenticated->getStatus());
 
         $this->loginUserWithAccessLevel($loginName, 'API Key Delete Wizard', AccessLevel::WIZARD);
+        $this->grantFreshConfirmation();
         $deleted = $this->simulateApiKeyRequest(method: HttpMethod::DELETE);
         self::assertSame(HttpStatus::NO_CONTENT, $deleted->getStatus());
         self::assertNull($deleted->getContent());
         self::assertNull($this->apiKeyService->findUserDataByApiKey($apiKey));
+        self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
 
+        $this->grantFreshConfirmation();
         $notFound = $this->simulateApiKeyRequest(method: HttpMethod::DELETE);
         self::assertSame(HttpStatus::NOT_FOUND, $notFound->getStatus());
         self::assertNull($notFound->getContent());
+        self::assertTrue(
+            $this->sessionService->hasValidWebAuthnReauthConfirmation($userId),
+            'an absent key must not consume a valid confirmation',
+        );
         self::assertSame($userId, $this->sessionService->getUserData()->id);
+    }
+
+    public function testApiKeyMutationsRejectInvalidAndExpiredConfirmationsWithoutChangingKey(): void
+    {
+        $this->loginUserWithAccessLevel(
+            'api-key-confirmation-' . bin2hex(random_bytes(5)),
+            'API Key Confirmation',
+            AccessLevel::WIZARD,
+        );
+        $userId = $this->sessionService->getUserData()->id;
+        $this->enrollWebAuthn($userId, 'confirmation');
+        $otherUser = $this->createUserFixture(
+            'api-key-confirmation-other-' . bin2hex(random_bytes(5)),
+            'Other API Key User',
+        );
+        $otherUserId = IdTestUtils::requireId($otherUser->getId());
+
+        $this->sessionService->setWebAuthnReauthConfirmation($otherUserId);
+        $wrongUser = $this->simulateApiKeyRequest();
+        self::assertSame(HttpStatus::PRECONDITION_REQUIRED, $wrongUser->getStatus());
+        self::assertNull($this->apiKeyService->findForUser($userId));
+
+        $wrongPassword = $this->postReauth('wrong-password');
+        self::assertSame(HttpStatus::FORBIDDEN, $wrongPassword->getStatus());
+        $afterInvalidReauth = $this->simulateApiKeyRequest();
+        self::assertSame(HttpStatus::PRECONDITION_REQUIRED, $afterInvalidReauth->getStatus());
+        self::assertNull($this->apiKeyService->findForUser($userId));
+
+        $this->sessionService->setWebAuthnReauthConfirmation($userId);
+        $this->controllableClock->setNow(new DateTime('2026-12-30 10:05:00'));
+        $expiredGeneration = $this->simulateApiKeyRequest();
+        self::assertSame(HttpStatus::PRECONDITION_REQUIRED, $expiredGeneration->getStatus());
+        self::assertNull($this->apiKeyService->findForUser($userId));
+
+        $this->grantFreshConfirmation();
+        $created = $this->simulateApiKeyRequest();
+        self::assertSame(HttpStatus::CREATED, $created->getStatus());
+        $apiKey = json_decode((string)$created->getContent(), true, JSON_THROW_ON_ERROR)['apiKey'];
+
+        $this->sessionService->setWebAuthnReauthConfirmation($otherUserId);
+        $wrongUserRotation = $this->simulateApiKeyRequest();
+        self::assertSame(HttpStatus::PRECONDITION_REQUIRED, $wrongUserRotation->getStatus());
+        self::assertSame($userId, $this->apiKeyService->findUserDataByApiKey($apiKey)?->id);
+
+        $this->sessionService->setWebAuthnReauthConfirmation($userId);
+        $this->controllableClock->setNow(new DateTime('2026-12-30 10:10:00'));
+        $expiredRotation = $this->simulateApiKeyRequest();
+        self::assertSame(HttpStatus::PRECONDITION_REQUIRED, $expiredRotation->getStatus());
+        self::assertSame($userId, $this->apiKeyService->findUserDataByApiKey($apiKey)?->id);
+
+        $expiredDeletion = $this->simulateApiKeyRequest(method: HttpMethod::DELETE);
+        self::assertSame(HttpStatus::PRECONDITION_REQUIRED, $expiredDeletion->getStatus());
+        self::assertSame($userId, $this->apiKeyService->findUserDataByApiKey($apiKey)?->id);
+
+        $this->grantFreshConfirmation();
+        $deleted = $this->simulateApiKeyRequest(method: HttpMethod::DELETE);
+        self::assertSame(HttpStatus::NO_CONTENT, $deleted->getStatus());
+        self::assertNull($this->apiKeyService->findUserDataByApiKey($apiKey));
     }
 
     public function testProfileReturnsOnlyTheUsersFifteenMostRecentProcessedUploads(): void
@@ -588,6 +810,41 @@ class ProfileControllerTest extends FunctionalTestCase
 
         self::assertSame(AccessLevel::MOD, $this->sessionService->getUserData()?->accessLevel);
         self::assertSame([], $this->getUserProfileBody($targetId)['modActions']);
+    }
+
+    private function grantFreshConfirmation(): void
+    {
+        $userId = $this->sessionService->getUserData()->id;
+        $this->sessionService->setWebAuthnReauthConfirmation($userId);
+    }
+
+    private function enrollWebAuthn(int $userId, string $suffix): void
+    {
+        $this->createWebAuthnCredentialFixture(
+            userId: $userId,
+            credentialId: Base64Url::encode('api-key-' . $suffix),
+            publicKey: WebAuthnTestUtils::expectedSpkiBase64Url('ES256'),
+            algorithm: WebAuthnCredentialEntity::ALGORITHM_ES256,
+            signCount: 0,
+            name: 'API Key Security Key',
+            transports: 'usb',
+            createdAt: new DateTime('2026-12-30 09:00:00'),
+        );
+    }
+
+    private function postReauth(string $password, ?array $credential = null): \SmolCms\Data\Response\Response
+    {
+        $params = ['password' => $password];
+        if ($credential !== null) {
+            $params['credential'] = $credential;
+        }
+        return $this->simulateRequest(new Request(
+            url: new Url(protocol: 'https', host: 'localhost', port: 8443, path: RouteEnum::API_REAUTH->path()),
+            method: HttpMethod::POST,
+            postParams: $params,
+            contentType: 'application/json',
+            bodyPresent: true,
+        ));
     }
 
     private function simulateApiKeyRequest(

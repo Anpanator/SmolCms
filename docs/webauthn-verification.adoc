@@ -258,11 +258,13 @@ attempts return an empty `429` with `Retry-After` and record a `RATE_LIMITED`
 audit entry. Passwords, assertions, signatures, and credential keys are never
 logged.
 
-A sensitive mutation requires a fresh confirmation before it runs; a missing,
-expired, consumed, or wrong-user confirmation returns an empty `428 Precondition
-Required`. Each confirmation authorizes at most one successful mutation.
-Confirmations are also cleared by logout, user changes, and session security
-invalidation.
+A gated sensitive mutation requires a fresh confirmation before it runs; a
+missing, expired, consumed, or wrong-user confirmation returns an empty `428
+Precondition Required`. Each confirmation authorizes at most one successful
+mutation. Confirmations are also cleared by logout, user changes, and session
+security invalidation. API-key generation, rotation/replacement, and deletion
+use this gate only when the user has an enrolled WebAuthn second factor; without
+one, their existing authorized session behavior does not require a confirmation.
 
 === Frontend re-authentication prompt
 
