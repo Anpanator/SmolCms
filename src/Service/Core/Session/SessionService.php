@@ -335,7 +335,7 @@ class SessionService
     }
 
     /** Validates a presented token without starting or rotating a session. */
-    public function validateCsrfToken(?string $presentedToken): bool
+    public function validateCsrfToken(#[SensitiveParameter] ?string $presentedToken): bool
     {
         if ($presentedToken === null || $presentedToken === '') {
             return false;
@@ -776,14 +776,14 @@ class SessionService
     }
 
     /** @param array<string, mixed> $state */
-    private function writeWebAuthnState(array $state): void
+    private function writeWebAuthnState(#[SensitiveParameter] array $state): void
     {
         $this->setWebAuthnState($state);
         $this->persistWebAuthnState();
     }
 
     /** @param array<string, mixed> $state */
-    private function setWebAuthnState(array $state): void
+    private function setWebAuthnState(#[SensitiveParameter] array $state): void
     {
         if ($state === []) {
             unset($_SESSION[self::KEY_WEBAUTHN]);
@@ -824,7 +824,7 @@ class SessionService
      * @return array{entry: array<string, mixed>, challenge: string}|null
      */
     private function consumeWebAuthnChallengeState(
-        array &$state,
+        #[SensitiveParameter] array &$state,
         string $key,
         string $ceremony,
     ): ?array {
@@ -860,7 +860,7 @@ class SessionService
     }
 
     private function validateWebAuthnChallengeEntry(
-        mixed $entry,
+        #[SensitiveParameter] mixed $entry,
         int $userId,
         ?int $expectedLogoutGeneration,
         #[SensitiveParameter] ?string $presentedChallenge,
@@ -894,7 +894,7 @@ class SessionService
         return $challenge;
     }
 
-    private function validateWebAuthnPendingLogin(mixed $entry): ?WebAuthnPendingLogin
+    private function validateWebAuthnPendingLogin(#[SensitiveParameter] mixed $entry): ?WebAuthnPendingLogin
     {
         if (!is_array($entry)) {
             return null;
@@ -916,7 +916,7 @@ class SessionService
         return new WebAuthnPendingLogin($userId, $loginName, $clientAddress, $expiresAt);
     }
 
-    private function validateWebAuthnReauthConfirmation(mixed $entry, int $userId): bool
+    private function validateWebAuthnReauthConfirmation(#[SensitiveParameter] mixed $entry, int $userId): bool
     {
         if (!is_array($entry)) {
             return false;
@@ -1020,7 +1020,7 @@ class SessionService
     }
 
     /** @param array<string, int|string|bool> $options */
-    private function emitCookie(string $name, string $value, array $options): void
+    private function emitCookie(string $name, #[SensitiveParameter] string $value, array $options): void
     {
         if ($this->cookieEmitter !== null) {
             ($this->cookieEmitter)($name, $value, $options);

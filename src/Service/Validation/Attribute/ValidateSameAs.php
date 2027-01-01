@@ -6,6 +6,7 @@ namespace SmolCms\Service\Validation\Attribute;
 
 use Attribute;
 use ReflectionProperty;
+use SensitiveParameter;
 use SmolCms\Service\Validation\ValidationContext;
 
 /**
@@ -20,7 +21,7 @@ final readonly class ValidateSameAs implements PropertyValidationAttribute
     {
     }
 
-    public function validate(mixed $value, ValidationContext $context): bool
+    public function validate(#[SensitiveParameter] mixed $value, ValidationContext $context): bool
     {
         if ($value === null) {
             return true;

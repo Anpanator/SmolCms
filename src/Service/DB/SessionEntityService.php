@@ -5,6 +5,7 @@ namespace SmolCms\Service\DB;
 
 use DateTime;
 use DateTimeInterface;
+use SensitiveParameter;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Persistence\SessionEntity;
@@ -18,7 +19,7 @@ use function preg_quote;
 
 readonly class SessionEntityService extends EntityService
 {
-    public function findOneBySessionId(string $sessionId): ?SessionEntity
+    public function findOneBySessionId(#[SensitiveParameter] string $sessionId): ?SessionEntity
     {
         $qc = new QueryCriteria();
         $qc->select(SessionEntity::class)
@@ -29,7 +30,7 @@ readonly class SessionEntityService extends EntityService
         return $result[0] ?? null;
     }
 
-    public function sessionIdExists(string $sessionId): bool
+    public function sessionIdExists(#[SensitiveParameter] string $sessionId): bool
     {
         $qc = new QueryCriteria();
         $qc->select(SessionEntity::class)
@@ -87,7 +88,7 @@ readonly class SessionEntityService extends EntityService
      * The creation time doubles as the last-activity timestamp, so this is a
      * targeted single-column UPDATE instead of a read-modify-write cycle.
      */
-    public function touchBySessionId(string $sessionId): bool
+    public function touchBySessionId(#[SensitiveParameter] string $sessionId): bool
     {
         $statement = $this->pdo->prepare(
             'UPDATE session SET created = :created WHERE session_id = :session_id'
@@ -111,7 +112,7 @@ readonly class SessionEntityService extends EntityService
         return $statement->rowCount();
     }
 
-    public function deleteBySessionId(string $sessionId): void
+    public function deleteBySessionId(#[SensitiveParameter] string $sessionId): void
     {
         $qc = new QueryCriteria();
         $qc->delete(SessionEntity::class)
@@ -148,11 +149,11 @@ readonly class SessionEntityService extends EntityService
      * make a stale request lose the claim instead of overwriting a newer state.
      */
     public function claimWebAuthnChallenge(
-        string $sessionId,
+        #[SensitiveParameter] string $sessionId,
         int $sessionRowId,
-        string $expectedData,
-        string $newData,
-        string $challengeHash,
+        #[SensitiveParameter] string $expectedData,
+        #[SensitiveParameter] string $newData,
+        #[SensitiveParameter] string $challengeHash,
         string $ceremony,
         int $expiresAt,
         DateTimeInterface $claimedAt,
@@ -226,7 +227,7 @@ readonly class SessionEntityService extends EntityService
         }
     }
 
-    private static function sessionUserId(string $data): ?int
+    private static function sessionUserId(#[SensitiveParameter] string $data): ?int
     {
         $class = preg_quote(SessionUserData::class, '/');
         // SessionUserData declares id first; never evaluate the stored payload.
@@ -241,7 +242,7 @@ readonly class SessionEntityService extends EntityService
      * Inserts a genuinely new session row. Existing rows must be changed through
      * updateBySessionId(), so a stale write cannot resurrect a deleted session.
      */
-    public function insert(string $sessionId, string $data, DateTime $created): void
+    public function insert(#[SensitiveParameter] string $sessionId, #[SensitiveParameter] string $data, DateTime $created): void
     {
         $statement = $this->pdo->prepare(
             'INSERT INTO session (session_id, created, data)
@@ -262,8 +263,8 @@ readonly class SessionEntityService extends EntityService
      * missing.
      */
     public function insertForGeneration(
-        string $sessionId,
-        string $data,
+        #[SensitiveParameter] string $sessionId,
+        #[SensitiveParameter] string $data,
         DateTime $created,
         int $userId,
         int $expectedGeneration,
@@ -291,10 +292,10 @@ readonly class SessionEntityService extends EntityService
 
     /** Conditional counterpart used by WebAuthn state writes. */
     public function updateBySessionIdAndData(
-        string $sessionId,
-        string $data,
+        #[SensitiveParameter] string $sessionId,
+        #[SensitiveParameter] string $data,
         DateTime $created,
-        string $expectedData,
+        #[SensitiveParameter] string $expectedData,
         int $expectedRowId,
     ): bool {
         $criteria = new QueryCriteria();
@@ -320,7 +321,7 @@ readonly class SessionEntityService extends EntityService
      * did. A false return means a concurrent logout or rotation deleted the row;
      * callers must discard the write instead of inserting it again.
      */
-    public function updateBySessionId(string $sessionId, string $data, DateTime $created): bool
+    public function updateBySessionId(#[SensitiveParameter] string $sessionId, #[SensitiveParameter] string $data, DateTime $created): bool
     {
         $statement = $this->pdo->prepare(
             'UPDATE session SET data = :data, created = :created WHERE session_id = :session_id'

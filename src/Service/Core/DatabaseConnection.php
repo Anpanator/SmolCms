@@ -6,6 +6,7 @@ namespace SmolCms\Service\Core;
 
 use PDO;
 use Pdo\Sqlite;
+use SensitiveParameter;
 use SmolCms\Service\DB\SqlHelper;
 
 /**
@@ -28,7 +29,7 @@ final class DatabaseConnection extends Sqlite
     public function __construct(
         string $dsn,
         ?string $username = null,
-        ?string $password = null,
+        #[SensitiveParameter] ?string $password = null,
         ?array $options = null,
     ) {
         $options ??= [];

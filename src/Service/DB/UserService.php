@@ -6,6 +6,7 @@ namespace SmolCms\Service\DB;
 use DateTime;
 use InvalidArgumentException;
 use PDO;
+use SensitiveParameter;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\BlacklistedTagLimits;
@@ -235,7 +236,11 @@ readonly class UserService extends EntityService
      * still current. In particular, a legacy login must not write a stale full
      * user row over a concurrent administrative state, role, or profile update.
      */
-    public function updatePassword(int $id, string $newPassword, string $expectedPassword): bool
+    public function updatePassword(
+        int $id,
+        #[SensitiveParameter] string $newPassword,
+        #[SensitiveParameter] string $expectedPassword,
+    ): bool
     {
         $criteria = new QueryCriteria();
         $criteria->update(UserEntity::class)
@@ -260,8 +265,8 @@ readonly class UserService extends EntityService
      */
     public function changePassword(
         int $id,
-        string $newPassword,
-        string $expectedPassword,
+        #[SensitiveParameter] string $newPassword,
+        #[SensitiveParameter] string $expectedPassword,
         int $actorId,
     ): bool {
         return $this->withinTransaction(function () use (

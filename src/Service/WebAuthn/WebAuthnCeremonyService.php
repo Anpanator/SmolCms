@@ -294,7 +294,7 @@ readonly class WebAuthnCeremonyService
      * Removes one owner-scoped credential and records its audit entry in the
      * same transaction. Missing, malformed, or foreign IDs return false.
      */
-    public function removeCredential(int $userId, string $credentialId): bool
+    public function removeCredential(int $userId, #[SensitiveParameter] string $credentialId): bool
     {
         if ($userId < 1
             || $credentialId === ''
@@ -441,7 +441,7 @@ readonly class WebAuthnCeremonyService
      */
     private function assertionOptions(
         WebAuthnRelyingParty $relyingParty,
-        string $challenge,
+        #[SensitiveParameter] string $challenge,
         array $credentials,
     ): array {
         return [

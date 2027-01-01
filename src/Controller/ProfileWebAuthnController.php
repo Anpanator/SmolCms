@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Controller;
 
 use LogicException;
+use SensitiveParameter;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Persistence\UserEntity;
@@ -82,7 +83,7 @@ readonly class ProfileWebAuthnController
     }
 
     #[Authenticated(AccessLevel::NOVICE)]
-    public function deleteAction(EmptyRequest $request, $credentialId): Response
+    public function deleteAction(EmptyRequest $request, #[SensitiveParameter] $credentialId): Response
     {
         $confirmationRequired = $this->reauthenticationService->requireFreshConfirmation();
         if ($confirmationRequired !== null) {

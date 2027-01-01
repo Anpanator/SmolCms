@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\WebAuthn;
 
+use SensitiveParameter;
+
 /**
  * Verified registration data: credential ID as canonical base64url, canonical
  * public key, initial sign count, and optional transports.
@@ -13,8 +15,8 @@ namespace SmolCms\Service\WebAuthn;
 readonly class RegistrationResult
 {
     public function __construct(
-        public string $credentialId,
-        public WebAuthnPublicKey $publicKey,
+        #[SensitiveParameter] public string $credentialId,
+        #[SensitiveParameter] public WebAuthnPublicKey $publicKey,
         public int $signCount,
         public ?array $transports,
     ) {

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\WebAuthn;
 
+use SensitiveParameter;
+
 /** Parsed WebAuthn authenticator data. */
 readonly class AuthenticatorData
 {
@@ -11,7 +13,7 @@ readonly class AuthenticatorData
         public string $rpIdHash,
         public int $flags,
         public int $signCount,
-        public ?AttestedCredentialData $attestedCredentialData,
+        #[SensitiveParameter] public ?AttestedCredentialData $attestedCredentialData,
     ) {
     }
 

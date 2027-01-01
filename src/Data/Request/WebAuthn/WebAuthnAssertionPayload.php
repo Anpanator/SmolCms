@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Data\Request\WebAuthn;
 
 use InvalidArgumentException;
+use SensitiveParameter;
 use SmolCms\Service\WebAuthn\AssertionResponse;
 use SmolCms\Service\WebAuthn\Base64Url;
 use SmolCms\Service\WebAuthn\WebAuthnException;
@@ -41,7 +42,7 @@ final class WebAuthnAssertionPayload
     }
 
     /** @throws InvalidArgumentException */
-    public static function parse(mixed $payload): ?AssertionResponse
+    public static function parse(#[SensitiveParameter] mixed $payload): ?AssertionResponse
     {
         if ($payload === null) {
             return null;
@@ -56,7 +57,7 @@ final class WebAuthnAssertionPayload
     }
 
     /** @param array<array-key, mixed> $payload */
-    private static function parseNested(array $payload): AssertionResponse
+    private static function parseNested(#[SensitiveParameter] array $payload): AssertionResponse
     {
         self::assertOnlyFields($payload, self::NESTED_FIELDS);
         foreach (['id', 'rawId', 'type', 'response'] as $requiredField) {
@@ -88,7 +89,7 @@ final class WebAuthnAssertionPayload
     }
 
     /** @param array<array-key, mixed> $payload */
-    private static function parseFlat(array $payload): AssertionResponse
+    private static function parseFlat(#[SensitiveParameter] array $payload): AssertionResponse
     {
         self::assertOnlyFields($payload, self::FLAT_FIELDS);
         foreach (['rawId', 'type', 'clientDataJSON', 'authenticatorData', 'signature'] as $requiredField) {
@@ -126,7 +127,7 @@ final class WebAuthnAssertionPayload
     /**
      * @param array<array-key, mixed> $response
      */
-    private static function parseResponseFields(array $response, string $credentialId): AssertionResponse
+    private static function parseResponseFields(#[SensitiveParameter] array $response, #[SensitiveParameter] string $credentialId): AssertionResponse
     {
         self::assertOnlyFields($response, self::RESPONSE_FIELDS);
         foreach (['clientDataJSON', 'authenticatorData', 'signature'] as $requiredField) {
@@ -145,10 +146,10 @@ final class WebAuthnAssertionPayload
     }
 
     private static function assertionResponse(
-        string $credentialId,
-        mixed $clientDataJson,
-        mixed $authenticatorData,
-        mixed $signature,
+        #[SensitiveParameter] string $credentialId,
+        #[SensitiveParameter] mixed $clientDataJson,
+        #[SensitiveParameter] mixed $authenticatorData,
+        #[SensitiveParameter] mixed $signature,
     ): AssertionResponse {
         return new AssertionResponse(
             credentialId: $credentialId,
@@ -171,7 +172,7 @@ final class WebAuthnAssertionPayload
     }
 
     /** @param array<array-key, mixed> $payload */
-    private static function optionalUserHandle(array $payload): void
+    private static function optionalUserHandle(#[SensitiveParameter] array $payload): void
     {
         if (!array_key_exists('userHandle', $payload) || $payload['userHandle'] === null) {
             return;
@@ -194,7 +195,7 @@ final class WebAuthnAssertionPayload
      * @param array<array-key, mixed> $payload
      * @param list<string> $allowedFields
      */
-    private static function assertOnlyFields(array $payload, array $allowedFields): void
+    private static function assertOnlyFields(#[SensitiveParameter] array $payload, array $allowedFields): void
     {
         foreach (array_keys($payload) as $field) {
             if (!is_string($field) || !in_array($field, $allowedFields, true)) {
@@ -203,7 +204,7 @@ final class WebAuthnAssertionPayload
         }
     }
 
-    private static function base64UrlField(mixed $value, int $maxBytes, bool $allowEmpty): string
+    private static function base64UrlField(#[SensitiveParameter] mixed $value, int $maxBytes, bool $allowEmpty): string
     {
         if (!is_string($value)) {
             self::fail();

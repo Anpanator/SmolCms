@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\DB;
 
 use DateTimeInterface;
+use SensitiveParameter;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Persistence\WebAuthnAssertionClaimEntity;
 use SmolCms\Data\Persistence\WebAuthnCredentialEntity;
@@ -26,7 +27,7 @@ readonly class WebAuthnCredentialEntityService extends EntityService
         return $this->execute($criteria) ?? [];
     }
 
-    public function findOneByCredentialIdHash(string $credentialIdHash): ?WebAuthnCredentialEntity
+    public function findOneByCredentialIdHash(#[SensitiveParameter] string $credentialIdHash): ?WebAuthnCredentialEntity
     {
         $criteria = new QueryCriteria();
         $criteria->select(WebAuthnCredentialEntity::class)
@@ -77,7 +78,7 @@ readonly class WebAuthnCredentialEntityService extends EntityService
         int $expectedSignCount,
         int $newSignCount,
         DateTimeInterface $lastUsedAt,
-        ?string $assertionHash = null,
+        #[SensitiveParameter] ?string $assertionHash = null,
     ): bool {
         if ($expectedSignCount === 0 && $newSignCount === 0 && $assertionHash === null) {
             return false;
@@ -136,7 +137,7 @@ readonly class WebAuthnCredentialEntityService extends EntityService
     public function claimAssertion(
         int $credentialId,
         int $userId,
-        string $assertionHash,
+        #[SensitiveParameter] string $assertionHash,
         DateTimeInterface $claimedAt,
     ): bool {
         $criteria = new QueryCriteria();

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Data\Request\WebAuthn;
 
 use InvalidArgumentException;
+use SensitiveParameter;
 use SmolCms\Service\WebAuthn\Base64Url;
 use SmolCms\Service\WebAuthn\RegistrationResponse;
 use SmolCms\Service\WebAuthn\WebAuthnException;
@@ -36,7 +37,7 @@ final class WebAuthnRegistrationPayload
     }
 
     /** @throws InvalidArgumentException */
-    public static function parse(mixed $payload): ?RegistrationResponse
+    public static function parse(#[SensitiveParameter] mixed $payload): ?RegistrationResponse
     {
         if ($payload === null) {
             return null;
@@ -51,7 +52,7 @@ final class WebAuthnRegistrationPayload
     }
 
     /** @param array<array-key, mixed> $payload */
-    private static function parseNested(array $payload): RegistrationResponse
+    private static function parseNested(#[SensitiveParameter] array $payload): RegistrationResponse
     {
         self::assertOnlyFields($payload, self::NESTED_FIELDS);
         foreach (self::NESTED_FIELDS as $requiredField) {
@@ -75,7 +76,7 @@ final class WebAuthnRegistrationPayload
     }
 
     /** @param array<array-key, mixed> $payload */
-    private static function parseFlat(array $payload): RegistrationResponse
+    private static function parseFlat(#[SensitiveParameter] array $payload): RegistrationResponse
     {
         self::assertOnlyFields($payload, self::FLAT_FIELDS);
         foreach (['rawId', 'type', 'clientDataJSON', 'attestationObject'] as $requiredField) {
@@ -110,7 +111,7 @@ final class WebAuthnRegistrationPayload
     /**
      * @param array<array-key, mixed> $response
      */
-    private static function parseResponseFields(array $response, string $credentialId): RegistrationResponse
+    private static function parseResponseFields(#[SensitiveParameter] array $response, #[SensitiveParameter] string $credentialId): RegistrationResponse
     {
         self::assertOnlyFields($response, self::RESPONSE_FIELDS);
         foreach (['clientDataJSON', 'attestationObject'] as $requiredField) {
@@ -133,12 +134,12 @@ final class WebAuthnRegistrationPayload
         );
     }
 
-    private static function credentialId(mixed $value): string
+    private static function credentialId(#[SensitiveParameter] mixed $value): string
     {
         return self::base64UrlField($value, WebAuthnLimits::MAX_CREDENTIAL_ID_BYTES);
     }
 
-    private static function base64UrlField(mixed $value, int $maxBytes): string
+    private static function base64UrlField(#[SensitiveParameter] mixed $value, int $maxBytes): string
     {
         if (!is_string($value) || $value === '') {
             self::fail();
@@ -161,7 +162,7 @@ final class WebAuthnRegistrationPayload
      * @param array<array-key, mixed> $payload
      * @return list<string>|null
      */
-    private static function optionalTransports(array $payload): ?array
+    private static function optionalTransports(#[SensitiveParameter] array $payload): ?array
     {
         if (!array_key_exists('transports', $payload) || $payload['transports'] === null) {
             return null;
@@ -198,7 +199,7 @@ final class WebAuthnRegistrationPayload
      * @param array<array-key, mixed> $payload
      * @param list<string> $allowedFields
      */
-    private static function assertOnlyFields(array $payload, array $allowedFields): void
+    private static function assertOnlyFields(#[SensitiveParameter] array $payload, array $allowedFields): void
     {
         foreach (array_keys($payload) as $field) {
             if (!is_string($field) || !in_array($field, $allowedFields, true)) {

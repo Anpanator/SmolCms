@@ -5,6 +5,7 @@ namespace SmolCms\Service\Core\Session;
 
 use DateTime;
 use RuntimeException;
+use SensitiveParameter;
 use SessionHandlerInterface;
 use SessionIdInterface;
 use SessionUpdateTimestampHandlerInterface;
@@ -65,7 +66,7 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface, Ses
         return bin2hex(random_bytes(32));
     }
 
-    public function destroy(string $id): bool
+    public function destroy(#[SensitiveParameter] string $id): bool
     {
         $this->sessionEntityService->deleteBySessionId($id);
         $this->discardedSessionIds[$id] = true;
@@ -103,12 +104,12 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface, Ses
         return true;
     }
 
-    public function read(string $id): string
+    public function read(#[SensitiveParameter] string $id): string
     {
         return $this->loadSession($id)?->getData() ?? '';
     }
 
-    public function write(string $id, string $data): bool
+    public function write(#[SensitiveParameter] string $id, #[SensitiveParameter] string $data): bool
     {
         if ($this->securityService?->isInvalidated()) {
             $this->discardWrite($id);
@@ -202,7 +203,7 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface, Ses
     }
 
     /** Persists WebAuthn state with a compare-and-swap update for existing rows. */
-    public function writeWebAuthnState(string $id, string $data): bool
+    public function writeWebAuthnState(#[SensitiveParameter] string $id, #[SensitiveParameter] string $data): bool
     {
         $this->webAuthnWriteInProgress = true;
         try {
@@ -217,10 +218,10 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface, Ses
      * payload. The expected payload must still be the handler's cached row.
      */
     public function claimWebAuthnChallenge(
-        string $challenge,
+        #[SensitiveParameter] string $challenge,
         string $ceremony,
         int $expiresAt,
-        string $expectedData,
+        #[SensitiveParameter] string $expectedData,
     ): bool {
         $id = session_id();
         $cached = $this->cachedSessionId === $id ? $this->cachedSession : null;
@@ -255,12 +256,12 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface, Ses
         return true;
     }
 
-    public function validateId(string $id): bool
+    public function validateId(#[SensitiveParameter] string $id): bool
     {
         return $this->loadSession($id) !== null;
     }
 
-    public function updateTimestamp(string $id, string $data): bool
+    public function updateTimestamp(#[SensitiveParameter] string $id, #[SensitiveParameter] string $data): bool
     {
         if ($this->securityService?->isInvalidated()) {
             $this->discardWrite($id);
@@ -291,7 +292,7 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface, Ses
         return true;
     }
 
-    private function loadSession(string $id): ?SessionEntity
+    private function loadSession(#[SensitiveParameter] string $id): ?SessionEntity
     {
         if ($this->cachedSessionId === $id) {
             return $this->cachedSession;
@@ -324,7 +325,7 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface, Ses
             || $now->getTimestamp() - $lastActivity->getTimestamp() >= self::ACTIVITY_REFRESH_INTERVAL_SECONDS;
     }
 
-    private function discardWrite(string $sessionId): void
+    private function discardWrite(#[SensitiveParameter] string $sessionId): void
     {
         $this->discardedSessionIds[$sessionId] = true;
         $this->forgetCachedSession();

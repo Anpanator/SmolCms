@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Data\Persistence;
 
 use DateTime;
+use SensitiveParameter;
 use SmolCms\Service\DB\Attribute\Entity;
 use SmolCms\Service\DB\Attribute\Id;
 
@@ -18,8 +19,11 @@ class WebAuthnCredentialEntity
         #[Id]
         private ?int $id,
         private int $userId,
+        #[SensitiveParameter]
         private string $credentialId,
+        #[SensitiveParameter]
         private string $credentialIdHash,
+        #[SensitiveParameter]
         private string $publicKey,
         private int $algorithm,
         private int $signCount,
@@ -55,7 +59,7 @@ class WebAuthnCredentialEntity
         return $this->credentialId;
     }
 
-    public function setCredentialId(string $credentialId): void
+    public function setCredentialId(#[SensitiveParameter] string $credentialId): void
     {
         $this->credentialId = $credentialId;
     }
@@ -65,7 +69,7 @@ class WebAuthnCredentialEntity
         return $this->credentialIdHash;
     }
 
-    public function setCredentialIdHash(string $credentialIdHash): void
+    public function setCredentialIdHash(#[SensitiveParameter] string $credentialIdHash): void
     {
         $this->credentialIdHash = $credentialIdHash;
     }
@@ -75,7 +79,7 @@ class WebAuthnCredentialEntity
         return $this->publicKey;
     }
 
-    public function setPublicKey(string $publicKey): void
+    public function setPublicKey(#[SensitiveParameter] string $publicKey): void
     {
         $this->publicKey = $publicKey;
     }

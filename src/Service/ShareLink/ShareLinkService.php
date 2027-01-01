@@ -7,6 +7,7 @@ namespace SmolCms\Service\ShareLink;
 use InvalidArgumentException;
 use JsonException;
 use PDO;
+use SensitiveParameter;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\ShareLinkLimits;
@@ -261,7 +262,7 @@ readonly class ShareLinkService extends EntityService
     private static function appendQueryParameterSorted(
         string $pathWithQuery,
         string $name,
-        string $value,
+        #[SensitiveParameter] string $value,
     ): string {
         $parts = explode('?', $pathWithQuery, 2);
         $path = $parts[0];

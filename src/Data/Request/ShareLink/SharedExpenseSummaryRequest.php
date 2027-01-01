@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Data\Request\ShareLink;
 
+use SensitiveParameter;
 use SmolCms\Data\Request\Attribute\FromQuery;
 use SmolCms\Data\Request\ExpenseCalculator\SummaryRequest;
 use SmolCms\Data\Request\Request;
@@ -21,6 +22,7 @@ readonly class SharedExpenseSummaryRequest extends SummaryRequest
         Request $rawRequest,
         #[FromQuery]
         public mixed $calculation = null,
+        #[SensitiveParameter]
         #[FromQuery]
         public mixed $share = null,
         #[FromQuery]

@@ -6,6 +6,7 @@ namespace SmolCms\Service\ShareLink;
 
 use JsonException;
 use PDO;
+use SensitiveParameter;
 use SmolCms\Data\Constant\UserState;
 use SmolCms\Data\DTO\ResolvedShareLink;
 use SmolCms\Data\Persistence\ShareLinkEntity;
@@ -48,7 +49,7 @@ readonly class ShareLinkAccessService extends EntityService
     public function resolve(
         string $pageKey,
         mixed $rawPageParameters,
-        string $token,
+        #[SensitiveParameter] string $token,
         bool $recordUsage,
     ): ?ResolvedShareLink {
         $parsedToken = $this->signatureService->parseToken($token);
@@ -112,7 +113,7 @@ readonly class ShareLinkAccessService extends EntityService
         ShareLinkEntity $link,
         string $page,
         array $normalizedParameters,
-        string $signature,
+        #[SensitiveParameter] string $signature,
     ): ?ResolvedShareLink {
         if ($link->getPageKey() !== $page) {
             return null;

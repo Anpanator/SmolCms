@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Data\Persistence;
 
 use DateTime;
+use SensitiveParameter;
 use SmolCms\Service\DB\Attribute\Entity;
 use SmolCms\Service\DB\Attribute\Id;
 
@@ -15,6 +16,7 @@ class ApiKeyEntity
         #[Id]
         private ?int $id,
         private int $userId,
+        #[SensitiveParameter]
         private string $keyHash,
         private DateTime $created,
         private ?DateTime $lastUsedAt,
@@ -48,7 +50,7 @@ class ApiKeyEntity
         return $this->keyHash;
     }
 
-    public function setKeyHash(string $keyHash): void
+    public function setKeyHash(#[SensitiveParameter] string $keyHash): void
     {
         $this->keyHash = $keyHash;
     }

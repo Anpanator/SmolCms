@@ -23,7 +23,7 @@ final readonly class CborValue
 
     private function __construct(
         private int $type,
-        private mixed $value,
+        #[SensitiveParameter] private mixed $value,
     ) {
     }
 

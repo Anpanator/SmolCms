@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Data\Request\WebAuthn;
 
+use SensitiveParameter;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Request\ValidatedRequest;
 use SmolCms\Service\Validation\Attribute\ValidateNotNull;
@@ -24,6 +25,7 @@ readonly class WebAuthnRegistrationRequest extends ValidatedRequest
         public ?string $name = null,
         #[ValidateNotNull]
         #[ValidateWebAuthnRegistration]
+        #[SensitiveParameter]
         public ?array $credential = null,
     ) {
         parent::__construct($rawRequest);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Data\Persistence;
 
 use DateTime;
+use SensitiveParameter;
 use SmolCms\Service\DB\Attribute\Entity;
 use SmolCms\Service\DB\Attribute\Id;
 use SmolCms\Service\Validation\Attribute\ValidateNotNull;
@@ -17,11 +18,13 @@ class SessionEntity
         private ?int                                 $id,
         #[ValidateStringSizeBytes(max: 64)]
         #[ValidateNotNull]
+        #[SensitiveParameter]
         private string                               $sessionId,
         // Also refreshed on activity; garbage collection treats it as the last-seen timestamp.
         private ?DateTime                            $created,
         #[ValidateStringSizeBytes(max: 2 ** 24 - 1)] // 16 MiB
         #[ValidateNotNull]
+        #[SensitiveParameter]
         private string $data
     )
     {
@@ -42,7 +45,7 @@ class SessionEntity
         return $this->sessionId;
     }
 
-    public function setSessionId(string $sessionId): void
+    public function setSessionId(#[SensitiveParameter] string $sessionId): void
     {
         $this->sessionId = $sessionId;
     }
@@ -62,7 +65,7 @@ class SessionEntity
         return $this->data;
     }
 
-    public function setData(string $data): void
+    public function setData(#[SensitiveParameter] string $data): void
     {
         $this->data = $data;
     }

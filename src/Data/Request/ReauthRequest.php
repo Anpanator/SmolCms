@@ -19,6 +19,7 @@ readonly class ReauthRequest extends ValidatedRequest
         #[ValidateStringSizeBytes(max: 72)]
         #[ValidateNotNull]
         public ?string $password,
+        #[SensitiveParameter]
         #[ValidateWebAuthnAssertion]
         public ?array $credential = null,
     ) {

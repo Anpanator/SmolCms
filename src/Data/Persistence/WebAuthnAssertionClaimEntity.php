@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Data\Persistence;
 
 use DateTime;
+use SensitiveParameter;
 use SmolCms\Service\DB\Attribute\Entity;
 use SmolCms\Service\DB\Attribute\Id;
 
@@ -15,6 +16,7 @@ class WebAuthnAssertionClaimEntity
         #[Id]
         private ?int $id,
         private int $credentialId,
+        #[SensitiveParameter]
         private string $assertionHash,
         private DateTime $claimedAt,
     ) {
