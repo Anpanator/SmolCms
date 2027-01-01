@@ -6,7 +6,8 @@ namespace SmolCms\Service\Validation\Attribute;
 
 use Attribute;
 use ReflectionProperty;
-use SmolCms\Service\ExpenseCalculator\ExpenseRecurrenceService;
+use SmolCms\Data\Constant\ExpenseCalculatorLimits;
+use SmolCms\Service\ExpenseCalculator\ExpenseCalculatorRules;
 use SmolCms\Service\Validation\ValidationContext;
 
 /**
@@ -30,35 +31,17 @@ final readonly class ValidateIsoWeekForYear implements PropertyValidationAttribu
         }
         $year = (new ReflectionProperty($context->object, $this->yearProperty))
             ->getValue($context->object);
-        $weekNumber = self::toInt($value);
-        $isoYear = self::toInt($year);
+        $weekNumber = ExpenseCalculatorRules::tryParseIntegerValue($value);
+        $isoYear = ExpenseCalculatorRules::tryParseIntegerValue($year);
         if ($weekNumber === null || $isoYear === null) {
             return true;
         }
-        if ($weekNumber < 1 || $weekNumber > 53 || $isoYear < 1 || $isoYear > 9999) {
+        if (!ExpenseCalculatorRules::isValidYear($isoYear)
+            || $weekNumber < ExpenseCalculatorLimits::MIN_WEEK
+            || $weekNumber > ExpenseCalculatorLimits::MAX_WEEK) {
             return true;
         }
-        return $weekNumber <= ExpenseRecurrenceService::isoWeeksInYear($isoYear);
-    }
-
-    private static function toInt(mixed $value): ?int
-    {
-        if (is_int($value)) {
-            return $value;
-        }
-        if (!is_string($value) || $value === '' || !ctype_digit($value)) {
-            return null;
-        }
-        $digits = ltrim($value, '0');
-        if ($digits === '') {
-            return 0;
-        }
-        $maximum = (string)PHP_INT_MAX;
-        $comparison = strlen($digits) <=> strlen($maximum);
-        if ($comparison > 0 || ($comparison === 0 && strcmp($digits, $maximum) > 0)) {
-            return null;
-        }
-        return (int)$digits;
+        return ExpenseCalculatorRules::isoWeekExistsInYear($isoYear, $weekNumber);
     }
 
     public function getErrorMessage(): string

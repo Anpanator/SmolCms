@@ -25,6 +25,12 @@ final class ExpenseCalculatorLimits
     public const int MIN_MONTH = 1;
     public const int MAX_MONTH = 12;
 
+    public const int MIN_YEAR = 1;
+    public const int MAX_YEAR = 9999;
+
+    public const int MIN_WEEK = 1;
+    public const int MAX_WEEK = 53;
+
     private function __construct()
     {
     }

@@ -155,6 +155,11 @@ Validation rejects invalid input with an empty `400`:
   allowed, February 30 and April 31 are not). Other recurrence fields must be
   omitted or `null`.
 
+The same transaction and summary rules apply to API input, direct service
+calls, and stored transactions when occurrences or summaries are computed.
+Stored rows that violate the recurrence or date rules are rejected instead of
+being expanded.
+
 === Summaries
 
 `GET /api/expense-calculator/calculations/{calculationId}/summary` takes query

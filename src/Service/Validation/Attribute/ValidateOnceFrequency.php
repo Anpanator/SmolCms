@@ -6,6 +6,7 @@ namespace SmolCms\Service\Validation\Attribute;
 
 use Attribute;
 use SmolCms\Data\Constant\ExpenseRecurrenceInterval;
+use SmolCms\Service\ExpenseCalculator\ExpenseCalculatorRules;
 use SmolCms\Service\Validation\ValidationContext;
 
 /**
@@ -24,10 +25,10 @@ final readonly class ValidateOnceFrequency implements PropertyValidationAttribut
         if (!property_exists($object, 'interval') || !property_exists($object, 'frequency')) {
             return false;
         }
-        if (ValidateRecurrenceFields::intervalValue($object->interval) !== ExpenseRecurrenceInterval::ONCE->value) {
+        if (ExpenseCalculatorRules::tryParseInterval($object->interval) !== ExpenseRecurrenceInterval::ONCE) {
             return true;
         }
-        return $object->frequency === null || $object->frequency === 1;
+        return ExpenseCalculatorRules::onceFrequencyMatches($object->frequency);
     }
 
     public function getErrorMessage(): string

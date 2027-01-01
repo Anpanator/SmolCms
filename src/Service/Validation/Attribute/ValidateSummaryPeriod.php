@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\Validation\Attribute;
 
 use Attribute;
-use SmolCms\Data\Constant\ExpenseSummaryView;
+use SmolCms\Service\ExpenseCalculator\ExpenseCalculatorRules;
 use SmolCms\Service\Validation\ValidationContext;
 
 /**
@@ -26,26 +26,11 @@ final readonly class ValidateSummaryPeriod implements PropertyValidationAttribut
                 return false;
             }
         }
-        $view = self::viewValue($object->view);
+        $view = ExpenseCalculatorRules::tryParseSummaryView($object->view);
         if ($view === null) {
             return true;
         }
-        $month = $object->month;
-        $week = $object->week;
-        return match ($view) {
-            ExpenseSummaryView::MONTHLY->value => $month !== null && $week === null,
-            ExpenseSummaryView::WEEKLY->value => $week !== null && $month === null,
-            ExpenseSummaryView::ANNUAL->value => $month === null && $week === null,
-            default => true,
-        };
-    }
-
-    public static function viewValue(mixed $view): ?string
-    {
-        if ($view instanceof ExpenseSummaryView) {
-            return $view->value;
-        }
-        return is_string($view) ? $view : null;
+        return ExpenseCalculatorRules::summaryPeriodMatches($view, $object->month, $object->week);
     }
 
     public function getErrorMessage(): string

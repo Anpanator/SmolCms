@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\Validation\Attribute;
 
 use Attribute;
-use SmolCms\Data\Constant\ExpenseRecurrenceInterval;
+use SmolCms\Service\ExpenseCalculator\ExpenseCalculatorRules;
 use SmolCms\Service\Validation\ValidationContext;
 
 /**
@@ -27,33 +27,17 @@ final readonly class ValidateRecurrenceFields implements PropertyValidationAttri
                 return false;
             }
         }
-        $interval = self::intervalValue($object->interval);
+        $interval = ExpenseCalculatorRules::tryParseInterval($object->interval);
         if ($interval === null) {
             return true;
         }
 
-        $dayOfWeek = $object->dayOfWeek;
-        $dayOfMonth = $object->dayOfMonth;
-        $month = $object->month;
-        return match ($interval) {
-            ExpenseRecurrenceInterval::ONCE->value =>
-                $dayOfWeek === null && $dayOfMonth === null && $month === null,
-            ExpenseRecurrenceInterval::WEEKLY->value =>
-                $dayOfWeek !== null && $dayOfMonth === null && $month === null,
-            ExpenseRecurrenceInterval::MONTHLY->value =>
-                $dayOfWeek === null && $dayOfMonth !== null && $month === null,
-            ExpenseRecurrenceInterval::ANNUALLY->value =>
-                $dayOfWeek === null && $dayOfMonth !== null && $month !== null,
-            default => true,
-        };
-    }
-
-    public static function intervalValue(mixed $interval): ?string
-    {
-        if ($interval instanceof ExpenseRecurrenceInterval) {
-            return $interval->value;
-        }
-        return is_string($interval) ? $interval : null;
+        return ExpenseCalculatorRules::recurrenceFieldsMatch(
+            $interval,
+            $object->dayOfWeek,
+            $object->dayOfMonth,
+            $object->month,
+        );
     }
 
     public function getErrorMessage(): string

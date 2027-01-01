@@ -8,15 +8,12 @@ use InvalidArgumentException;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\ExpenseCalculatorLimits;
 use SmolCms\Data\Constant\ExpenseCurrency;
-use SmolCms\Data\Constant\ExpenseRecurrenceInterval;
-use SmolCms\Data\Constant\ExpenseTransactionType;
 use SmolCms\Data\Persistence\ExpenseCalculationEntity;
 use SmolCms\Data\Persistence\ExpenseTransactionEntity;
 use SmolCms\Exception\InvalidStateException;
 use SmolCms\Service\Core\Clock;
 use SmolCms\Service\DB\ExpenseCalculationEntityService;
 use SmolCms\Service\DB\ExpenseTransactionEntityService;
-use SmolCms\Service\Validation\CalendarDate;
 
 /**
  * Private expense calculations, their transactions, and on-demand period
@@ -139,7 +136,7 @@ readonly class ExpenseCalculatorService
             return null;
         }
 
-        $validated = self::validateTransactionInput($input);
+        $validated = ExpenseCalculatorRules::parseTransactionInput($input);
         $now = $this->clock->now();
         $transaction = new ExpenseTransactionEntity(
             id: null,
@@ -194,7 +191,7 @@ readonly class ExpenseCalculatorService
             return null;
         }
 
-        $validated = self::validateTransactionInput($input);
+        $validated = ExpenseCalculatorRules::parseTransactionInput($input);
         $transaction->setType($validated['type']);
         $transaction->setAmountCents($validated['amountCents']);
         $transaction->setInterval($validated['interval']);
@@ -298,220 +295,6 @@ readonly class ExpenseCalculatorService
         }
         $value = $currency instanceof ExpenseCurrency ? $currency->value : $currency;
         throw new InvalidArgumentException("Unsupported currency '$value'; only EUR is supported.");
-    }
-
-    /**
-     * @param array<string, mixed> $input
-     * @return array{
-     *     type: ExpenseTransactionType,
-     *     amountCents: int,
-     *     interval: ExpenseRecurrenceInterval,
-     *     frequency: int,
-     *     dayOfWeek: ?int,
-     *     dayOfMonth: ?int,
-     *     month: ?int,
-     *     startDate: string,
-     *     endDate: string
-     * }
-     */
-    private static function validateTransactionInput(array $input): array
-    {
-        $type = self::parseTransactionType($input['type'] ?? null);
-        $amountCents = self::parseAmountCents($input['amountCents'] ?? null);
-        $interval = self::parseInterval($input['interval'] ?? null);
-        $frequency = self::parseFrequency($input['frequency'] ?? null);
-        $startDate = self::parseDateInput($input['startDate'] ?? null, 'startDate');
-        $endDate = self::parseDateInput($input['endDate'] ?? null, 'endDate');
-        if ($endDate < $startDate) {
-            throw new InvalidArgumentException('The end date must not be before the start date.');
-        }
-
-        $rawDayOfWeek = $input['dayOfWeek'] ?? null;
-        $rawDayOfMonth = $input['dayOfMonth'] ?? null;
-        $rawMonth = $input['month'] ?? null;
-        [$dayOfWeek, $dayOfMonth, $month] = match ($interval) {
-            ExpenseRecurrenceInterval::ONCE => self::onceRecurrence($frequency, $rawDayOfWeek, $rawDayOfMonth, $rawMonth),
-            ExpenseRecurrenceInterval::WEEKLY => self::weeklyRecurrence($rawDayOfWeek, $rawDayOfMonth, $rawMonth),
-            ExpenseRecurrenceInterval::MONTHLY => self::monthlyRecurrence($rawDayOfWeek, $rawDayOfMonth, $rawMonth),
-            ExpenseRecurrenceInterval::ANNUALLY => self::annualRecurrence($rawDayOfWeek, $rawDayOfMonth, $rawMonth),
-        };
-
-        return [
-            'type' => $type,
-            'amountCents' => $amountCents,
-            'interval' => $interval,
-            'frequency' => $frequency,
-            'dayOfWeek' => $dayOfWeek,
-            'dayOfMonth' => $dayOfMonth,
-            'month' => $month,
-            'startDate' => $startDate,
-            'endDate' => $endDate,
-        ];
-    }
-
-    private static function parseTransactionType(mixed $value): ExpenseTransactionType
-    {
-        if ($value === null) {
-            return ExpenseTransactionType::EXPENSE;
-        }
-        if ($value instanceof ExpenseTransactionType) {
-            return $value;
-        }
-        if (is_string($value)) {
-            return ExpenseTransactionType::tryFrom($value)
-                ?? throw new InvalidArgumentException("Unsupported transaction type '$value'.");
-        }
-        throw new InvalidArgumentException('The type must be expense or income.');
-    }
-
-    private static function parseAmountCents(mixed $value): int
-    {
-        if (!is_int($value)
-            || $value < ExpenseCalculatorLimits::MIN_AMOUNT_CENTS
-            || $value > ExpenseCalculatorLimits::MAX_AMOUNT_CENTS) {
-            throw new InvalidArgumentException(sprintf(
-                'The amountCents must be an integer between %d and %d.',
-                ExpenseCalculatorLimits::MIN_AMOUNT_CENTS,
-                ExpenseCalculatorLimits::MAX_AMOUNT_CENTS,
-            ));
-        }
-
-        return $value;
-    }
-
-    private static function parseInterval(mixed $value): ExpenseRecurrenceInterval
-    {
-        if ($value instanceof ExpenseRecurrenceInterval) {
-            return $value;
-        }
-        if (is_string($value)) {
-            return ExpenseRecurrenceInterval::tryFrom($value)
-                ?? throw new InvalidArgumentException("Unsupported recurrence interval '$value'.");
-        }
-        throw new InvalidArgumentException('A valid recurrence interval is required.');
-    }
-
-    private static function parseFrequency(mixed $value): int
-    {
-        if ($value === null) {
-            return 1;
-        }
-        if (!is_int($value)
-            || $value < ExpenseCalculatorLimits::MIN_FREQUENCY
-            || $value > ExpenseCalculatorLimits::MAX_FREQUENCY) {
-            throw new InvalidArgumentException(sprintf(
-                'The frequency must be an integer between %d and %d.',
-                ExpenseCalculatorLimits::MIN_FREQUENCY,
-                ExpenseCalculatorLimits::MAX_FREQUENCY,
-            ));
-        }
-
-        return $value;
-    }
-
-    private static function parseDateInput(mixed $value, string $name): string
-    {
-        $date = is_string($value) ? CalendarDate::tryParse($value) : null;
-        if ($date === null) {
-            throw new InvalidArgumentException("The $name must be a valid YYYY-MM-DD date.");
-        }
-
-        return CalendarDate::format($date);
-    }
-
-    /**
-     * @return array{0: null, 1: null, 2: null}
-     */
-    private static function onceRecurrence(
-        int $frequency,
-        mixed $dayOfWeek,
-        mixed $dayOfMonth,
-        mixed $month,
-    ): array {
-        if ($frequency !== 1) {
-            throw new InvalidArgumentException('A one-time transaction must have frequency 1.');
-        }
-        self::assertNullRecurrenceField($dayOfWeek, 'dayOfWeek', 'once');
-        self::assertNullRecurrenceField($dayOfMonth, 'dayOfMonth', 'once');
-        self::assertNullRecurrenceField($month, 'month', 'once');
-        return [null, null, null];
-    }
-
-    /**
-     * @return array{0: int, 1: null, 2: null}
-     */
-    private static function weeklyRecurrence(mixed $dayOfWeek, mixed $dayOfMonth, mixed $month): array
-    {
-        self::assertNullRecurrenceField($dayOfMonth, 'dayOfMonth', 'weekly');
-        self::assertNullRecurrenceField($month, 'month', 'weekly');
-        return [
-            self::requireIntInRange(
-                $dayOfWeek,
-                ExpenseCalculatorLimits::MIN_DAY_OF_WEEK,
-                ExpenseCalculatorLimits::MAX_DAY_OF_WEEK,
-                'dayOfWeek',
-            ),
-            null,
-            null,
-        ];
-    }
-
-    /**
-     * @return array{0: null, 1: int, 2: null}
-     */
-    private static function monthlyRecurrence(mixed $dayOfWeek, mixed $dayOfMonth, mixed $month): array
-    {
-        self::assertNullRecurrenceField($dayOfWeek, 'dayOfWeek', 'monthly');
-        self::assertNullRecurrenceField($month, 'month', 'monthly');
-        return [
-            null,
-            self::requireIntInRange(
-                $dayOfMonth,
-                ExpenseCalculatorLimits::MIN_DAY_OF_MONTH,
-                ExpenseCalculatorLimits::MAX_DAY_OF_MONTH,
-                'dayOfMonth',
-            ),
-            null,
-        ];
-    }
-
-    /**
-     * @return array{0: null, 1: int, 2: int}
-     */
-    private static function annualRecurrence(mixed $dayOfWeek, mixed $dayOfMonth, mixed $month): array
-    {
-        self::assertNullRecurrenceField($dayOfWeek, 'dayOfWeek', 'annually');
-        $normalizedMonth = self::requireIntInRange(
-            $month,
-            ExpenseCalculatorLimits::MIN_MONTH,
-            ExpenseCalculatorLimits::MAX_MONTH,
-            'month',
-        );
-        $maximumDay = ExpenseRecurrenceService::daysInMonth(2024, $normalizedMonth);
-        $normalizedDay = self::requireIntInRange(
-            $dayOfMonth,
-            ExpenseCalculatorLimits::MIN_DAY_OF_MONTH,
-            $maximumDay,
-            'dayOfMonth',
-        );
-
-        return [null, $normalizedDay, $normalizedMonth];
-    }
-
-    private static function assertNullRecurrenceField(mixed $value, string $name, string $interval): void
-    {
-        if ($value !== null) {
-            throw new InvalidArgumentException("The $name must be null for a $interval transaction.");
-        }
-    }
-
-    private static function requireIntInRange(mixed $value, int $min, int $max, string $name): int
-    {
-        if (!is_int($value) || $value < $min || $value > $max) {
-            throw new InvalidArgumentException("The $name must be an integer between $min and $max.");
-        }
-
-        return $value;
     }
 
     /**

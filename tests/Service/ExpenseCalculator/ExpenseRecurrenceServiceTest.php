@@ -8,14 +8,18 @@ use DateTime;
 use DateTimeZone;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use SmolCms\Data\Constant\ExpenseCalculatorLimits;
 use SmolCms\Data\Constant\ExpenseRecurrenceInterval;
 use SmolCms\Data\Constant\ExpenseTransactionType;
 use SmolCms\Data\Persistence\ExpenseTransactionEntity;
 use SmolCms\Service\ExpenseCalculator\ExpenseRecurrenceService;
+use SmolCms\TestUtils\AssertThrowsTrait;
 use SmolCms\TestUtils\SimpleTestCase;
 
 class ExpenseRecurrenceServiceTest extends SimpleTestCase
 {
+    use AssertThrowsTrait;
+
     private ExpenseRecurrenceService $service;
 
     protected function setUp(): void
@@ -589,6 +593,129 @@ class ExpenseRecurrenceServiceTest extends SimpleTestCase
     {
         $this->expectException(InvalidArgumentException::class);
         $this->service->summarize([], 'quarterly', 2026);
+    }
+
+    public function testIrrelevantPeriodParametersAreRejectedBySummary(): void
+    {
+        $invalidCalls = [
+            fn(): array => $this->service->summarize(
+                [],
+                ExpenseRecurrenceService::VIEW_ANNUAL,
+                2026,
+                month: 1,
+            ),
+            fn(): array => $this->service->summarize(
+                [],
+                ExpenseRecurrenceService::VIEW_ANNUAL,
+                2026,
+                week: 1,
+            ),
+            fn(): array => $this->service->summarize(
+                [],
+                ExpenseRecurrenceService::VIEW_ANNUAL,
+                2026,
+                month: 1,
+                week: 1,
+            ),
+            fn(): array => $this->service->summarize(
+                [],
+                ExpenseRecurrenceService::VIEW_MONTHLY,
+                2026,
+                month: 1,
+                week: 1,
+            ),
+            fn(): array => $this->service->summarize(
+                [],
+                ExpenseRecurrenceService::VIEW_WEEKLY,
+                2026,
+                month: 1,
+                week: 1,
+            ),
+            fn(): array => $this->service->summarize(
+                [],
+                ExpenseRecurrenceService::VIEW_MONTHLY,
+                2026,
+                month: 13,
+            ),
+        ];
+        foreach ($invalidCalls as $call) {
+            $this->assertThrows(InvalidArgumentException::class, $call);
+        }
+    }
+
+    public function testInvalidStoredRowsAreRejectedDuringExpansionAndSummary(): void
+    {
+        $invalidTransactions = [
+            'annual February 30' => $this->transaction(
+                id: 40,
+                interval: ExpenseRecurrenceInterval::ANNUALLY,
+                dayOfMonth: 30,
+                month: 2,
+                startDate: '2024-01-01',
+                endDate: '2024-12-31',
+            ),
+            'annual April 31' => $this->transaction(
+                id: 41,
+                interval: ExpenseRecurrenceInterval::ANNUALLY,
+                dayOfMonth: 31,
+                month: 4,
+                startDate: '2024-01-01',
+                endDate: '2024-12-31',
+            ),
+            'frequency below minimum' => $this->transaction(id: 42, frequency: 0),
+            'frequency above maximum' => $this->transaction(
+                id: 43,
+                interval: ExpenseRecurrenceInterval::WEEKLY,
+                frequency: ExpenseCalculatorLimits::MAX_FREQUENCY + 1,
+                dayOfWeek: 1,
+            ),
+            'once with day field' => $this->transaction(id: 44, dayOfWeek: 1),
+            'weekly missing day of week' => $this->transaction(
+                id: 45,
+                interval: ExpenseRecurrenceInterval::WEEKLY,
+            ),
+            'weekly with day of month' => $this->transaction(
+                id: 46,
+                interval: ExpenseRecurrenceInterval::WEEKLY,
+                dayOfWeek: 1,
+                dayOfMonth: 1,
+            ),
+            'monthly missing day of month' => $this->transaction(
+                id: 47,
+                interval: ExpenseRecurrenceInterval::MONTHLY,
+            ),
+            'annual missing month' => $this->transaction(
+                id: 48,
+                interval: ExpenseRecurrenceInterval::ANNUALLY,
+                dayOfMonth: 15,
+            ),
+            'invalid stored start date' => $this->transaction(
+                id: 49,
+                startDate: '2026-02-29',
+                endDate: '2026-12-31',
+            ),
+            'end date before start date' => $this->transaction(
+                id: 50,
+                startDate: '2026-02-01',
+                endDate: '2026-01-31',
+            ),
+        ];
+        foreach ($invalidTransactions as $label => $transaction) {
+            $this->assertThrows(
+                InvalidArgumentException::class,
+                fn(): array => $this->service->occurrencesInRange($transaction, '2026-01-01', '2026-12-31'),
+            );
+        }
+
+        $february30 = $invalidTransactions['annual February 30'];
+        $this->assertThrows(
+            InvalidArgumentException::class,
+            fn(): array => $this->service->summarize(
+                [$february30],
+                ExpenseRecurrenceService::VIEW_ANNUAL,
+                2024,
+            ),
+        );
     }
 
     /**

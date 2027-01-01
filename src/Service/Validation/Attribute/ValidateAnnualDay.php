@@ -6,7 +6,7 @@ namespace SmolCms\Service\Validation\Attribute;
 
 use Attribute;
 use SmolCms\Data\Constant\ExpenseRecurrenceInterval;
-use SmolCms\Service\ExpenseCalculator\ExpenseRecurrenceService;
+use SmolCms\Service\ExpenseCalculator\ExpenseCalculatorRules;
 use SmolCms\Service\Validation\ValidationContext;
 
 /**
@@ -27,22 +27,11 @@ final readonly class ValidateAnnualDay implements PropertyValidationAttribute
                 return false;
             }
         }
-        if (ValidateRecurrenceFields::intervalValue($object->interval) !== ExpenseRecurrenceInterval::ANNUALLY->value) {
+        if (ExpenseCalculatorRules::tryParseInterval($object->interval) !== ExpenseRecurrenceInterval::ANNUALLY) {
             return true;
         }
 
-        $day = $object->dayOfMonth;
-        $month = $object->month;
-        if (!is_int($day) || !is_int($month)) {
-            return true;
-        }
-        if ($month < 1 || $month > 12) {
-            return true;
-        }
-        if ($day < 1) {
-            return false;
-        }
-        return $day <= ExpenseRecurrenceService::daysInMonth(2024, $month);
+        return ExpenseCalculatorRules::isValidAnnualDay($object->dayOfMonth, $object->month);
     }
 
     public function getErrorMessage(): string

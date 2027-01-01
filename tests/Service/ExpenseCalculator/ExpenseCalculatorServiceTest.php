@@ -1190,6 +1190,36 @@ class ExpenseCalculatorServiceTest extends FunctionalTestCase
                 ExpenseRecurrenceService::VIEW_ANNUAL,
                 10_000,
             ),
+            fn(): ?array => $this->service->getSummary(
+                $ownerId,
+                $calculationId,
+                ExpenseRecurrenceService::VIEW_ANNUAL,
+                2026,
+                month: 1,
+            ),
+            fn(): ?array => $this->service->getSummary(
+                $ownerId,
+                $calculationId,
+                ExpenseRecurrenceService::VIEW_ANNUAL,
+                2026,
+                week: 1,
+            ),
+            fn(): ?array => $this->service->getSummary(
+                $ownerId,
+                $calculationId,
+                ExpenseRecurrenceService::VIEW_MONTHLY,
+                2026,
+                month: 1,
+                week: 1,
+            ),
+            fn(): ?array => $this->service->getSummary(
+                $ownerId,
+                $calculationId,
+                ExpenseRecurrenceService::VIEW_WEEKLY,
+                2026,
+                month: 1,
+                week: 1,
+            ),
         ];
         foreach ($invalidCalls as $call) {
             $this->assertThrows(InvalidArgumentException::class, $call);

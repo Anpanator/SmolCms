@@ -7,8 +7,8 @@ namespace SmolCms\Service\ExpenseCalculator;
 use DateTimeImmutable;
 use DateTimeZone;
 use InvalidArgumentException;
-use SmolCms\Data\Constant\ExpenseCalculatorLimits;
 use SmolCms\Data\Constant\ExpenseRecurrenceInterval;
+use SmolCms\Data\Constant\ExpenseSummaryView;
 use SmolCms\Data\Constant\ExpenseTransactionType;
 use SmolCms\Data\Persistence\ExpenseTransactionEntity;
 use SmolCms\Service\Validation\CalendarDate;
@@ -28,15 +28,23 @@ final class ExpenseRecurrenceService
      */
     public function occurrencesInRange(ExpenseTransactionEntity $transaction, string $from, string $to): array
     {
-        $fromDate = self::parseDate($from);
-        $toDate = self::parseDate($to);
+        $fromDate = ExpenseCalculatorRules::parseStoredDate($from);
+        $toDate = ExpenseCalculatorRules::parseStoredDate($to);
         if ($fromDate > $toDate) {
             return [];
         }
 
-        $startDate = self::parseDate($transaction->getStartDate());
-        $endDate = self::parseDate($transaction->getEndDate());
-        self::assertValidRecurrence($transaction);
+        [$startDate, $endDate] = ExpenseCalculatorRules::parseStoredDateRange(
+            $transaction->getStartDate(),
+            $transaction->getEndDate(),
+        );
+        ExpenseCalculatorRules::assertValidStoredRecurrence(
+            $transaction->getInterval(),
+            $transaction->getFrequency(),
+            $transaction->getDayOfWeek(),
+            $transaction->getDayOfMonth(),
+            $transaction->getMonth(),
+        );
 
         $rangeStart = $fromDate > $startDate ? $fromDate : $startDate;
         $rangeEnd = $toDate < $endDate ? $toDate : $endDate;
@@ -70,27 +78,23 @@ final class ExpenseRecurrenceService
         ?int $month = null,
         ?int $week = null,
     ): array {
-        self::assertYear($year);
+        $period = ExpenseCalculatorRules::parseSummaryPeriod($view, $year, $month, $week);
 
-        return match ($view) {
-            self::VIEW_WEEKLY => $this->summarizeWeekly($transactions, $year, $week),
-            self::VIEW_MONTHLY => $this->summarizeMonthly($transactions, $year, $month),
-            self::VIEW_ANNUAL => $this->summarizeAnnual($transactions, $year),
-            default => throw new InvalidArgumentException("Unsupported expense summary view '$view'."),
+        return match ($period['view']) {
+            ExpenseSummaryView::WEEKLY => $this->summarizeWeekly($transactions, $period['year'], $period['week']),
+            ExpenseSummaryView::MONTHLY => $this->summarizeMonthly($transactions, $period['year'], $period['month']),
+            ExpenseSummaryView::ANNUAL => $this->summarizeAnnual($transactions, $period['year']),
         };
     }
 
     public static function daysInMonth(int $year, int $month): int
     {
-        self::assertYear($year);
-        self::assertInRange($month, ExpenseCalculatorLimits::MIN_MONTH, ExpenseCalculatorLimits::MAX_MONTH, 'month');
-        return (int) self::parseDate(sprintf('%04d-%02d-01', $year, $month))->format('t');
+        return ExpenseCalculatorRules::daysInMonth($year, $month);
     }
 
     public static function isoWeeksInYear(int $isoYear): int
     {
-        self::assertYear($isoYear);
-        return (int) self::parseDate(sprintf('%04d-12-28', $isoYear))->format('W');
+        return ExpenseCalculatorRules::isoWeeksInYear($isoYear);
     }
 
     /**
@@ -98,20 +102,7 @@ final class ExpenseRecurrenceService
      */
     public static function isoWeekBounds(int $isoYear, int $weekNumber): array
     {
-        self::assertYear($isoYear);
-        $weekCount = self::isoWeeksInYear($isoYear);
-        if ($weekNumber < 1 || $weekNumber > $weekCount) {
-            throw new InvalidArgumentException(
-                "ISO week $weekNumber does not exist in ISO year $isoYear."
-            );
-        }
-
-        $start = self::parseDate(sprintf('%04d-01-04', $isoYear))
-            ->setISODate($isoYear, $weekNumber, 1);
-        return [
-            'startDate' => CalendarDate::format($start),
-            'endDate' => CalendarDate::format($start->modify('+6 days')),
-        ];
+        return ExpenseCalculatorRules::isoWeekBounds($isoYear, $weekNumber);
     }
 
     /**
@@ -119,12 +110,7 @@ final class ExpenseRecurrenceService
      */
     public static function monthBounds(int $year, int $month): array
     {
-        self::assertYear($year);
-        self::assertInRange($month, ExpenseCalculatorLimits::MIN_MONTH, ExpenseCalculatorLimits::MAX_MONTH, 'month');
-        return [
-            'startDate' => sprintf('%04d-%02d-01', $year, $month),
-            'endDate' => sprintf('%04d-%02d-%02d', $year, $month, self::daysInMonth($year, $month)),
-        ];
+        return ExpenseCalculatorRules::monthBounds($year, $month);
     }
 
     /**
@@ -135,12 +121,8 @@ final class ExpenseRecurrenceService
      *     total: array{incomeCents: int, expenseCents: int, netCents: int}
      * }
      */
-    private function summarizeWeekly(array $transactions, int $year, ?int $week): array
+    private function summarizeWeekly(array $transactions, int $year, int $week): array
     {
-        if ($week === null) {
-            throw new InvalidArgumentException('A week number is required for a weekly summary.');
-        }
-
         $bounds = self::isoWeekBounds($year, $week);
         $occurrences = $this->occurrencesForTransactions($transactions, $bounds['startDate'], $bounds['endDate']);
         $totals = self::totalsFor($occurrences);
@@ -169,12 +151,8 @@ final class ExpenseRecurrenceService
      *     total: array{incomeCents: int, expenseCents: int, netCents: int}
      * }
      */
-    private function summarizeMonthly(array $transactions, int $year, ?int $month): array
+    private function summarizeMonthly(array $transactions, int $year, int $month): array
     {
-        if ($month === null) {
-            throw new InvalidArgumentException('A month is required for a monthly summary.');
-        }
-
         $bounds = self::monthBounds($year, $month);
         $occurrences = $this->occurrencesForTransactions($transactions, $bounds['startDate'], $bounds['endDate']);
         $totals = self::totalsFor($occurrences);
@@ -425,82 +403,6 @@ final class ExpenseRecurrenceService
             'expenseCents' => $expenseCents,
             'netCents' => $incomeCents - $expenseCents,
         ];
-    }
-
-    private static function assertValidRecurrence(ExpenseTransactionEntity $transaction): void
-    {
-        $frequency = $transaction->getFrequency();
-        if ($frequency < ExpenseCalculatorLimits::MIN_FREQUENCY) {
-            throw new InvalidArgumentException('Recurrence frequency must be at least 1.');
-        }
-
-        $interval = $transaction->getInterval();
-        if ($interval === ExpenseRecurrenceInterval::ONCE) {
-            self::assertOnceFrequency($frequency);
-            return;
-        }
-        if ($interval === ExpenseRecurrenceInterval::WEEKLY) {
-            self::assertInRange(
-                $transaction->getDayOfWeek(),
-                ExpenseCalculatorLimits::MIN_DAY_OF_WEEK,
-                ExpenseCalculatorLimits::MAX_DAY_OF_WEEK,
-                'day of week',
-            );
-            return;
-        }
-        if ($interval === ExpenseRecurrenceInterval::MONTHLY) {
-            self::assertInRange(
-                $transaction->getDayOfMonth(),
-                ExpenseCalculatorLimits::MIN_DAY_OF_MONTH,
-                ExpenseCalculatorLimits::MAX_DAY_OF_MONTH,
-                'day of month',
-            );
-            return;
-        }
-        self::assertAnnualConfiguration($transaction);
-    }
-
-    private static function assertOnceFrequency(int $frequency): void
-    {
-        if ($frequency !== 1) {
-            throw new InvalidArgumentException('A one-time transaction must have frequency 1.');
-        }
-    }
-
-    private static function assertAnnualConfiguration(ExpenseTransactionEntity $transaction): void
-    {
-        self::assertInRange(
-            $transaction->getMonth(),
-            ExpenseCalculatorLimits::MIN_MONTH,
-            ExpenseCalculatorLimits::MAX_MONTH,
-            'month',
-        );
-        self::assertInRange(
-            $transaction->getDayOfMonth(),
-            ExpenseCalculatorLimits::MIN_DAY_OF_MONTH,
-            ExpenseCalculatorLimits::MAX_DAY_OF_MONTH,
-            'day of month',
-        );
-    }
-
-    private static function assertInRange(?int $value, int $min, int $max, string $name): void
-    {
-        if ($value === null || $value < $min || $value > $max) {
-            throw new InvalidArgumentException("The $name must be between $min and $max.");
-        }
-    }
-
-    private static function assertYear(int $year): void
-    {
-        if ($year < 1 || $year > 9999) {
-            throw new InvalidArgumentException('The year must be between 1 and 9999.');
-        }
-    }
-
-    private static function parseDate(string $value): DateTimeImmutable
-    {
-        return CalendarDate::tryParse($value, new DateTimeZone('UTC'))
-            ?? throw new InvalidArgumentException("Invalid date '$value'; expected a valid YYYY-MM-DD date.");
     }
 
     private static function dayNumber(DateTimeImmutable $date): int

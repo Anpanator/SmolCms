@@ -26,7 +26,10 @@ readonly class SummaryRequest extends ValidatedRequest
         public ?string $view = null,
         #[FromQuery]
         #[ValidateNotNull]
-        #[ValidateIntegerString(min: 1, max: 9999)]
+        #[ValidateIntegerString(
+            min: ExpenseCalculatorLimits::MIN_YEAR,
+            max: ExpenseCalculatorLimits::MAX_YEAR,
+        )]
         public ?string $year = null,
         #[FromQuery]
         #[ValidateIntegerString(
@@ -35,7 +38,10 @@ readonly class SummaryRequest extends ValidatedRequest
         )]
         public ?string $month = null,
         #[FromQuery]
-        #[ValidateIntegerString(min: 1, max: 53)]
+        #[ValidateIntegerString(
+            min: ExpenseCalculatorLimits::MIN_WEEK,
+            max: ExpenseCalculatorLimits::MAX_WEEK,
+        )]
         #[ValidateIsoWeekForYear]
         public ?string $week = null,
     ) {
