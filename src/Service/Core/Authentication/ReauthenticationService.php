@@ -11,9 +11,8 @@ use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\DTO\ReauthenticationResult;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Response\Response;
+use SmolCms\Service\Core\RateLimitPolicyService;
 use SmolCms\Service\Core\Session\SessionService;
-use SmolCms\Service\DB\GlobalSettingsService;
-use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\WebAuthn\AssertionResponse;
 use SmolCms\Service\WebAuthn\Exception\WebAuthnCeremonyException;
 use SmolCms\Service\WebAuthn\Exception\WebAuthnValidationException;
@@ -28,16 +27,12 @@ use SmolCms\Service\WebAuthn\WebAuthnCeremonyService;
  */
 final readonly class ReauthenticationService
 {
-    private const string USER_RATE_LIMIT_PREFIX = 'reauth:user:';
-    private const string CLIENT_RATE_LIMIT_PREFIX = 'reauth:client:';
-
     public function __construct(
         private SessionService $sessionService,
         private RequestIdentityService $requestIdentityService,
         private AuthenticationService $authenticationService,
         private WebAuthnCeremonyService $ceremonyService,
-        private RateLimitService $rateLimitService,
-        private GlobalSettingsService $globalSettingsService,
+        private RateLimitPolicyService $rateLimitPolicyService,
     ) {
     }
 
@@ -74,26 +69,21 @@ final readonly class ReauthenticationService
         if ($userId === null || $userId < 1) {
             throw new LogicException('Re-authentication requires a persisted user.');
         }
-        $rateLimitKeys = $this->rateLimitKeys($userId, $clientAddress);
 
-        $retryAfter = $this->rateLimitService->recordReauthRateLimitIfBlocked(
-            $rateLimitKeys,
-            $userId,
-            $clientAddress,
-        );
+        $retryAfter = $this->rateLimitPolicyService->checkReauthAttempt($userId, $clientAddress);
         if ($retryAfter !== null) {
             $this->sessionService->clearWebAuthnReauthChallenge();
             return ReauthenticationResult::rateLimited($retryAfter);
         }
 
         if (!$this->authenticationService->authenticate($password, $user)) {
-            $this->clearChallengeAndRecordFailure($rateLimitKeys, $userId, $clientAddress);
+            $this->clearChallengeAndRecordFailure($userId, $clientAddress);
             return ReauthenticationResult::invalid();
         }
 
         if ($this->ceremonyService->hasCredentials($userId)) {
             if ($assertion === null) {
-                $this->clearChallengeAndRecordFailure($rateLimitKeys, $userId, $clientAddress);
+                $this->clearChallengeAndRecordFailure($userId, $clientAddress);
                 return ReauthenticationResult::invalid();
             }
             try {
@@ -103,7 +93,7 @@ final readonly class ReauthenticationService
                 }
                 $this->ceremonyService->verifyReauthAssertion($url, $userId, $assertion, $challenge);
             } catch (WebAuthnCeremonyException|WebAuthnValidationException) {
-                $this->clearChallengeAndRecordFailure($rateLimitKeys, $userId, $clientAddress);
+                $this->clearChallengeAndRecordFailure($userId, $clientAddress);
                 return ReauthenticationResult::invalid();
             }
         } else {
@@ -111,7 +101,7 @@ final readonly class ReauthenticationService
         }
 
         $this->sessionService->setWebAuthnReauthConfirmation($userId);
-        $this->rateLimitService->reset($this->userRateLimitKey($userId));
+        $this->rateLimitPolicyService->resetReauthUser($userId);
         return ReauthenticationResult::success();
     }
 
@@ -143,43 +133,10 @@ final readonly class ReauthenticationService
         return $this->sessionService->consumeWebAuthnReauthConfirmation($userId);
     }
 
-    /**
-     * @param list<string> $rateLimitKeys
-     */
-    private function clearChallengeAndRecordFailure(
-        array $rateLimitKeys,
-        int $userId,
-        ?string $clientAddress,
-    ): void {
+    private function clearChallengeAndRecordFailure(int $userId, ?string $clientAddress): void
+    {
         $this->sessionService->clearWebAuthnReauthChallenge();
-        $this->rateLimitService->recordReauthFailures(
-            $rateLimitKeys,
-            $this->globalSettingsService->getRateLimitLoginMaxFailures(),
-            $this->globalSettingsService->getRateLimitWindowSeconds(),
-            $this->globalSettingsService->getRateLimitLoginCooldownSeconds(),
-            $this->globalSettingsService->getRateLimitLoginCooldownCapSeconds(),
-            $userId,
-            $clientAddress,
-        );
-    }
-
-    /** @return list<string> */
-    private function rateLimitKeys(int $userId, ?string $clientAddress): array
-    {
-        return [
-            $this->userRateLimitKey($userId),
-            $this->clientRateLimitKey($clientAddress),
-        ];
-    }
-
-    private function userRateLimitKey(int $userId): string
-    {
-        return self::USER_RATE_LIMIT_PREFIX . $userId;
-    }
-
-    private function clientRateLimitKey(?string $clientAddress): string
-    {
-        return self::CLIENT_RATE_LIMIT_PREFIX . ($clientAddress ?? 'unknown');
+        $this->rateLimitPolicyService->recordReauthFailure($userId, $clientAddress);
     }
 
     private function currentSessionUserId(): ?int

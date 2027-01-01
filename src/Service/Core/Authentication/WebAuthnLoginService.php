@@ -8,14 +8,12 @@ use LogicException;
 use SensitiveParameter;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\UserState;
-use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\DTO\WebAuthnLoginResult;
 use SmolCms\Data\DTO\WebAuthnPendingLogin;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Service\Core\Authentication\Exception\WebAuthnLoginAccountUnavailableException;
+use SmolCms\Service\Core\RateLimitPolicyService;
 use SmolCms\Service\Core\Session\SessionService;
-use SmolCms\Service\DB\GlobalSettingsService;
-use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\WebAuthn\AssertionResponse;
 use SmolCms\Service\WebAuthn\Exception\WebAuthnCeremonyException;
@@ -29,14 +27,12 @@ use SmolCms\Service\WebAuthn\WebAuthnCeremonyService;
  */
 readonly class WebAuthnLoginService
 {
-    private const string ACTIVE_USER_STATE = UserState::ACTIVE->value;
-
     public function __construct(
         private SessionService $sessionService,
         private WebAuthnCeremonyService $ceremonyService,
         private UserService $userService,
-        private RateLimitService $rateLimitService,
-        private GlobalSettingsService $globalSettingsService,
+        private RateLimitPolicyService $rateLimitPolicyService,
+        private LoginSessionCompletionService $loginSessionCompletionService,
     ) {
     }
 
@@ -71,7 +67,7 @@ readonly class WebAuthnLoginService
             return null;
         }
         $user = $this->userService->findOneById($pending->userId);
-        if ($user === null || $user->getState() !== self::ACTIVE_USER_STATE) {
+        if ($user === null || !UserState::isActive($user->getState())) {
             $this->sessionService->clearWebAuthnPendingLogin();
             return null;
         }
@@ -91,14 +87,12 @@ readonly class WebAuthnLoginService
             return WebAuthnLoginResult::invalid();
         }
         $account = $this->userService->findOneById($pending->userId);
-        if ($account === null || $account->getState() !== self::ACTIVE_USER_STATE) {
+        if ($account === null || !UserState::isActive($account->getState())) {
             $this->sessionService->clearWebAuthnPendingLogin();
             return WebAuthnLoginResult::invalid();
         }
 
-        $rateLimitKeys = $this->loginRateLimitKeys($pending->loginName, $pending->clientAddress);
-        $retryAfter = $this->rateLimitService->recordLoginRateLimitIfBlocked(
-            $rateLimitKeys,
+        $retryAfter = $this->rateLimitPolicyService->checkLoginAttempt(
             $pending->loginName,
             $pending->clientAddress,
         );
@@ -132,71 +126,29 @@ readonly class WebAuthnLoginService
             $this->sessionService->clearWebAuthnPendingLogin();
             return WebAuthnLoginResult::invalid();
         } catch (WebAuthnCeremonyException|WebAuthnValidationException) {
-            $this->clearChallengeAndRecordFailure($pending, $rateLimitKeys);
+            $this->clearChallengeAndRecordFailure($pending);
             return WebAuthnLoginResult::invalid();
         }
 
-        $userId = $user->getId();
-        if ($userId === null) {
-            throw new LogicException('Successful WebAuthn login has no user ID.');
-        }
-        $sessionUserData = new SessionUserData(
-            $userId,
-            $user->getDisplayName(),
-            $user->getAccessLevel(),
-        );
         $this->sessionService->clearWebAuthnPendingLogin();
-        $this->sessionService->startSessionForLogin();
-        $this->sessionService->setAuthenticatedUserData($sessionUserData);
-        $this->sessionService->regenerateId();
-        if (!$this->sessionService->isSessionSecurityContextValid(fresh: true)
-            || $this->sessionService->getUserData() === null
-        ) {
+        $sessionUserData = $this->loginSessionCompletionService->complete(
+            $user,
+            $pending->loginName,
+        );
+        if ($sessionUserData === null) {
             $this->sessionService->destroySession();
             return WebAuthnLoginResult::invalid();
         }
-
-        $this->rateLimitService->reset($this->loginNameRateLimitKey($pending->loginName));
-        $this->sessionService->setQuickTagsEnabled(false);
         return WebAuthnLoginResult::success($sessionUserData, $user->getTheme());
     }
 
-    /**
-     * @param list<string> $rateLimitKeys
-     */
-    private function clearChallengeAndRecordFailure(
-        WebAuthnPendingLogin $pending,
-        array $rateLimitKeys,
-    ): void {
+    private function clearChallengeAndRecordFailure(WebAuthnPendingLogin $pending): void
+    {
         $this->sessionService->consumeWebAuthnLoginChallenge($pending->userId);
-        $this->rateLimitService->recordLoginFailures(
-            $rateLimitKeys,
-            $this->globalSettingsService->getRateLimitLoginMaxFailures(),
-            $this->globalSettingsService->getRateLimitWindowSeconds(),
-            $this->globalSettingsService->getRateLimitLoginCooldownSeconds(),
-            $this->globalSettingsService->getRateLimitLoginCooldownCapSeconds(),
-            $pending->userId,
+        $this->rateLimitPolicyService->recordLoginFailure(
             $pending->loginName,
             $pending->clientAddress,
+            $pending->userId,
         );
-    }
-
-    /** @return list<string> */
-    private function loginRateLimitKeys(string $loginName, ?string $clientAddress): array
-    {
-        return [
-            $this->loginNameRateLimitKey($loginName),
-            $this->loginClientRateLimitKey($clientAddress),
-        ];
-    }
-
-    private function loginNameRateLimitKey(string $loginName): string
-    {
-        return 'login:name:' . $loginName;
-    }
-
-    private function loginClientRateLimitKey(?string $clientAddress): string
-    {
-        return 'login:client:' . ($clientAddress ?? 'unknown');
     }
 }

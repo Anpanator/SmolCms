@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\DB;
 
+use InvalidArgumentException;
 use PDO;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Exception\PersistenceException;
@@ -47,6 +48,66 @@ class RateLimitServiceTest extends FunctionalTestCase
         $counterBefore = $this->rateLimitService->getCounter($key);
         self::assertIsInt($this->rateLimitService->consume($key, 2, 60, 60));
         self::assertSame($counterBefore, $this->rateLimitService->getCounter($key));
+    }
+
+    public function testConsumeClearsAnExpiredBlockBeforeAllowingTheRequest(): void
+    {
+        $key = 'test:expired-consume:' . bin2hex(random_bytes(4));
+        $this->rateLimitService->recordFailure($key, 1, 60, 60, 3600);
+        $this->pdo->prepare(
+            'UPDATE rate_limit SET blocked_until = :blocked_until WHERE rate_key = :rate_key'
+        )->execute([
+            'blocked_until' => date('Y-m-d H:i:s', time() - 1),
+            'rate_key' => $key,
+        ]);
+
+        self::assertNull($this->rateLimitService->consume($key, 2, 60, 60));
+
+        $statement = $this->pdo->prepare('SELECT blocked_until FROM rate_limit WHERE rate_key = :rate_key');
+        $statement->execute(['rate_key' => $key]);
+        self::assertNull($statement->fetchColumn());
+    }
+
+    public function testInvalidLimitSettingsAreRejectedBeforeAnyWrite(): void
+    {
+        $key = 'test:invalid-settings:' . bin2hex(random_bytes(4));
+        $cases = [
+            [
+                'maxFailures must be a positive integer.',
+                fn() => $this->rateLimitService->recordFailure($key, 0, 60, 60, 3600),
+            ],
+            [
+                'windowSeconds must be a positive integer.',
+                fn() => $this->rateLimitService->consume($key, 1, 0, 60),
+            ],
+            [
+                'cooldownSeconds must be a positive integer.',
+                fn() => $this->rateLimitService->consume($key, 1, 60, 0),
+            ],
+            [
+                'maxCooldownSeconds must be a positive integer.',
+                fn() => $this->rateLimitService->recordLoginFailures(
+                    [$key],
+                    1,
+                    60,
+                    60,
+                    0,
+                    null,
+                    'invalid-settings',
+                    null,
+                ),
+            ],
+        ];
+
+        foreach ($cases as [$message, $operation]) {
+            try {
+                $operation();
+                self::fail('Expected invalid rate-limit settings to be rejected.');
+            } catch (InvalidArgumentException $exception) {
+                self::assertSame($message, $exception->getMessage());
+            }
+        }
+        self::assertSame(0, $this->rateLimitService->getCounter($key));
     }
 
     public function testKeysHaveIndependentCounters(): void

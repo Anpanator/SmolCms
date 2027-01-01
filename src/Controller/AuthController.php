@@ -5,7 +5,6 @@ namespace SmolCms\Controller;
 
 use LogicException;
 use SmolCms\Data\Constant\AccessLevel;
-use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\UserState;
 use SmolCms\Data\Constant\UserTheme;
@@ -18,26 +17,24 @@ use SmolCms\Data\Request\WebAuthn\WebAuthnAssertionPayload;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Authentication\AuthenticationService;
+use SmolCms\Service\Core\Authentication\LoginSessionCompletionService;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Core\Authentication\WebAuthnLoginService;
 use SmolCms\Service\Core\Attribute\Authenticated;
+use SmolCms\Service\Core\RateLimitPolicyService;
 use SmolCms\Service\Core\Session\SessionService;
-use SmolCms\Service\DB\GlobalSettingsService;
-use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\UserService;
 
 readonly class AuthController
 {
-    private const string ACTIVE_USER_STATE = UserState::ACTIVE->value;
-
     public function __construct(
-        private AuthenticationService $authenticationService,
-        private SessionService        $sessionService,
-        private UserService           $userService,
-        private RateLimitService      $rateLimitService,
-        private RequestIdentityService $requestIdentityService,
-        private GlobalSettingsService $globalSettingsService,
-        private WebAuthnLoginService $webAuthnLoginService,
+        private AuthenticationService         $authenticationService,
+        private SessionService                $sessionService,
+        private UserService                   $userService,
+        private RequestIdentityService        $requestIdentityService,
+        private WebAuthnLoginService          $webAuthnLoginService,
+        private RateLimitPolicyService        $rateLimitPolicyService,
+        private LoginSessionCompletionService $loginSessionCompletionService,
     )
     {
     }
@@ -46,34 +43,22 @@ readonly class AuthController
     {
         $loginName = mb_trim($request->loginName);
         $clientAddress = $request->rawRequest->clientAddress;
-        $rateLimitKeys = $this->loginRateLimitKeys($loginName, $clientAddress);
 
-        $retryAfter = $this->rateLimitService->recordLoginRateLimitIfBlocked(
-            $rateLimitKeys,
-            $loginName,
-            $clientAddress,
-        );
+        $retryAfter = $this->rateLimitPolicyService->checkLoginAttempt($loginName, $clientAddress);
         if ($retryAfter !== null) {
-            return $this->tooManyRequests($retryAfter);
+            return RateLimitResponse::tooManyRequests($retryAfter);
         }
 
         $user = $this->userService->findOneByLoginName($loginName);
         if ($user === null) {
             // Keep the unknown-user path as expensive as a real failed password check.
             $this->authenticationService->authenticateUnknownUser($request->password);
-            $this->recordLoginFailure($rateLimitKeys, null, $loginName, $clientAddress);
-            return new Response(HttpStatus::UNAUTHORIZED);
+            return $this->loginFailure($loginName, $clientAddress, null);
         }
 
         $authenticated = $this->authenticationService->authenticate($request->password, $user);
-        if ($authenticated === false || $user->getState() !== self::ACTIVE_USER_STATE) {
-            $this->recordLoginFailure(
-                $rateLimitKeys,
-                (int)$user->getId(),
-                $loginName,
-                $clientAddress,
-            );
-            return new Response(HttpStatus::UNAUTHORIZED);
+        if ($authenticated === false || !UserState::isActive($user->getState())) {
+            return $this->loginFailure($loginName, $clientAddress, (int)$user->getId());
         }
 
         $userId = (int)$user->getId();
@@ -93,38 +78,14 @@ readonly class AuthController
         // service returns that same fresh row after its targeted last-login write;
         // never fall back to the stale entity loaded before authentication.
         $user = $this->userService->recordSuccessfulLogin($userId, $clientAddress);
-        if ($user === null || $user->getState() !== self::ACTIVE_USER_STATE) {
-            $this->recordLoginFailure(
-                $rateLimitKeys,
-                $userId,
-                $loginName,
-                $clientAddress,
-            );
-            return new Response(HttpStatus::UNAUTHORIZED);
+        if ($user === null || !UserState::isActive($user->getState())) {
+            return $this->loginFailure($loginName, $clientAddress, $userId);
         }
 
-        $sessionUserData = new SessionUserData(
-            $user->getId(),
-            $user->getDisplayName(),
-            $user->getAccessLevel(),
-        );
-        $this->sessionService->startSessionForLogin();
-        $this->sessionService->setAuthenticatedUserData($sessionUserData);
-        $this->sessionService->regenerateId();
-        if (!$this->sessionService->isSessionSecurityContextValid(fresh: true)
-            || $this->sessionService->getUserData() === null
-        ) {
-            $this->recordLoginFailure(
-                $rateLimitKeys,
-                $userId,
-                $loginName,
-                $clientAddress,
-            );
-            return new Response(HttpStatus::UNAUTHORIZED);
+        $sessionUserData = $this->loginSessionCompletionService->complete($user, $loginName);
+        if ($sessionUserData === null) {
+            return $this->loginFailure($loginName, $clientAddress, $userId);
         }
-
-        $this->rateLimitService->reset($this->loginNameRateLimitKey($loginName));
-        $this->sessionService->setQuickTagsEnabled(false);
 
         return new JsonResponse([
             'user' => $this->serializeUser($sessionUserData),
@@ -150,7 +111,7 @@ readonly class AuthController
             ?? throw new LogicException('A validated WebAuthn assertion payload cannot be absent.');
         $result = $this->webAuthnLoginService->verify($request->rawRequest->url, $assertion);
         if ($result->isRateLimited()) {
-            return $this->tooManyRequests((int)$result->retryAfterSeconds);
+            return RateLimitResponse::tooManyRequests((int)$result->retryAfterSeconds);
         }
         if (!$result->succeeded || $result->user === null || $result->theme === null) {
             return new Response(HttpStatus::UNAUTHORIZED);
@@ -195,50 +156,10 @@ readonly class AuthController
         return new JsonResponse(status: HttpStatus::NO_CONTENT);
     }
 
-    /** @return list<string> */
-    private function loginRateLimitKeys(string $loginName, ?string $clientAddress): array
+    private function loginFailure(string $loginName, ?string $clientAddress, ?int $userId): Response
     {
-        return [
-            $this->loginNameRateLimitKey($loginName),
-            $this->loginClientRateLimitKey($clientAddress),
-        ];
-    }
-
-    private function loginNameRateLimitKey(string $loginName): string
-    {
-        return 'login:name:' . $loginName;
-    }
-
-    private function loginClientRateLimitKey(?string $clientAddress): string
-    {
-        return 'login:client:' . ($clientAddress ?? 'unknown');
-    }
-
-    /** @param list<string> $rateLimitKeys */
-    private function recordLoginFailure(
-        array $rateLimitKeys,
-        ?int $userId,
-        string $loginName,
-        ?string $clientAddress,
-    ): void {
-        $this->rateLimitService->recordLoginFailures(
-            $rateLimitKeys,
-            $this->globalSettingsService->getRateLimitLoginMaxFailures(),
-            $this->globalSettingsService->getRateLimitWindowSeconds(),
-            $this->globalSettingsService->getRateLimitLoginCooldownSeconds(),
-            $this->globalSettingsService->getRateLimitLoginCooldownCapSeconds(),
-            $userId,
-            $loginName,
-            $clientAddress,
-        );
-    }
-
-    private function tooManyRequests(int $retryAfterSeconds): Response
-    {
-        return new Response(
-            HttpStatus::TOO_MANY_REQUESTS,
-            headers: [HttpHeader::RETRY_AFTER->value => (string)max(1, $retryAfterSeconds)],
-        );
+        $this->rateLimitPolicyService->recordLoginFailure($loginName, $clientAddress, $userId);
+        return new Response(HttpStatus::UNAUTHORIZED);
     }
 
     private function serializeUser(SessionUserData $userData): array

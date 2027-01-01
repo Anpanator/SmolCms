@@ -122,7 +122,7 @@ readonly class ApiKeyService extends EntityService
             );
         }
 
-        if ($user->getState() !== UserState::ACTIVE->value) {
+        if (!UserState::isActive($user->getState())) {
             return null;
         }
 

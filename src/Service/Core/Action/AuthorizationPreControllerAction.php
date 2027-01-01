@@ -20,8 +20,6 @@ use SmolCms\Service\DB\UserService;
 
 final readonly class AuthorizationPreControllerAction implements PreControllerAction
 {
-    private const string ACTIVE_USER_STATE = UserState::ACTIVE->value;
-
     public function __construct(
         private SessionAuthenticationService $sessionAuthenticationService,
         private ApiKeyAuthenticationService $apiKeyAuthenticationService,
@@ -55,7 +53,7 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
         $sessionUser = null;
         if ($sessionUserData !== null) {
             $sessionUser = $this->userService->findOneById($sessionUserData->id);
-            if ($sessionUser === null || $sessionUser->getState() !== self::ACTIVE_USER_STATE) {
+            if ($sessionUser === null || !UserState::isActive($sessionUser->getState())) {
                 // The account behind this session was deleted or disabled.
                 // Drop the server-side session and continue as anonymous so the
                 // client can still reach /api/session, log in, or log out.
@@ -130,7 +128,7 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
 
         if ($authenticatedViaApi) {
             $sessionUser = $this->userService->findOneById($userData->id);
-            if ($sessionUser === null || $sessionUser->getState() !== self::ACTIVE_USER_STATE) {
+            if ($sessionUser === null || !UserState::isActive($sessionUser->getState())) {
                 // An orphaned or disabled key owner gets 403 without touching
                 // the browser session (there may not even be one).
                 return new Response(HttpStatus::FORBIDDEN);

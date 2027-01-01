@@ -14,8 +14,7 @@ use SmolCms\Data\Upload\ImageUploadFailure;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Attribute\CorsEnabled;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
-use SmolCms\Service\DB\GlobalSettingsService;
-use SmolCms\Service\DB\RateLimitService;
+use SmolCms\Service\Core\RateLimitPolicyService;
 use SmolCms\Service\Image\ImageUploadService;
 use SmolCms\Service\Validation\ImageUploadValidator;
 
@@ -25,8 +24,7 @@ readonly class ImageUploadController
         private ImageUploadValidator     $imageUploadValidator,
         private ImageUploadService       $imageUploadService,
         private RequestIdentityService   $requestIdentityService,
-        private RateLimitService         $rateLimitService,
-        private GlobalSettingsService    $globalSettingsService,
+        private RateLimitPolicyService   $rateLimitPolicyService,
     )
     {
     }
@@ -45,19 +43,9 @@ readonly class ImageUploadController
     public function postAction(ImageUploadRequest $request): Response
     {
         $user = $this->requestIdentityService->requireUserData();
-        $retryAfter = $this->rateLimitService->consume(
-            'upload:user:' . $user->id,
-            $this->globalSettingsService->getRateLimitUploadMaxAttempts(),
-            $this->globalSettingsService->getRateLimitWindowSeconds(),
-            $this->globalSettingsService->getRateLimitUploadCooldownSeconds(),
-            $user->id,
-            'upload',
-        );
+        $retryAfter = $this->rateLimitPolicyService->consumeUploadAttempt($user->id);
         if ($retryAfter !== null) {
-            return new Response(
-                HttpStatus::TOO_MANY_REQUESTS,
-                headers: [HttpHeader::RETRY_AFTER->value => (string)$retryAfter],
-            );
+            return RateLimitResponse::tooManyRequests($retryAfter);
         }
 
         $files = $this->imageUploadValidator->getUploadedFiles($request);

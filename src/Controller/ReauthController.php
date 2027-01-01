@@ -6,7 +6,6 @@ namespace SmolCms\Controller;
 
 use LogicException;
 use SmolCms\Data\Constant\AccessLevel;
-use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\EmptyRequest;
@@ -48,12 +47,7 @@ readonly class ReauthController
             $request->rawRequest->clientAddress,
         );
         if ($result->isRateLimited()) {
-            return new Response(
-                HttpStatus::TOO_MANY_REQUESTS,
-                headers: [
-                    HttpHeader::RETRY_AFTER->value => (string)max(1, (int)$result->retryAfterSeconds),
-                ],
-            );
+            return RateLimitResponse::tooManyRequests((int)$result->retryAfterSeconds);
         }
         if (!$result->succeeded) {
             return new Response(HttpStatus::FORBIDDEN);

@@ -399,7 +399,7 @@ readonly class UserService extends EntityService
             // on the production connection. Recheck the account here, rather
             // than trusting the entity loaded before password verification.
             $user = $this->findOneById($id);
-            if ($user === null || $user->getState() !== UserState::ACTIVE->value) {
+            if ($user === null || !UserState::isActive($user->getState())) {
                 return null;
             }
 

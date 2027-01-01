@@ -19,8 +19,7 @@ use SmolCms\Data\Upload\ImageUploadResult;
 use SmolCms\Data\Upload\UploadedFile;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Core\ContextService;
-use SmolCms\Service\DB\GlobalSettingsService;
-use SmolCms\Service\DB\RateLimitService;
+use SmolCms\Service\Core\RateLimitPolicyService;
 use SmolCms\Service\Image\ImageUploadService;
 use SmolCms\Service\Validation\ImageUploadValidator;
 use SmolCms\TestUtils\Attributes\Mock;
@@ -35,11 +34,8 @@ class ImageUploadControllerStatusTest extends SimpleTestCase
     #[Mock(ImageUploadService::class)]
     private ImageUploadService|MockObject $imageUploadService;
 
-    #[StubAttribute(RateLimitService::class)]
-    private RateLimitService|Stub $rateLimitService;
-
-    #[StubAttribute(GlobalSettingsService::class)]
-    private GlobalSettingsService|Stub $globalSettingsService;
+    #[StubAttribute(RateLimitPolicyService::class)]
+    private RateLimitPolicyService|Stub $rateLimitPolicyService;
 
     private ImageUploadController $controller;
 
@@ -48,16 +44,12 @@ class ImageUploadControllerStatusTest extends SimpleTestCase
         parent::setUp();
         $requestIdentityService = new RequestIdentityService(new ContextService());
         $requestIdentityService->setSessionUser(new SessionUserData(1, 'Upload Test User'));
-        $this->rateLimitService->method('consume')->willReturn(null);
-        $this->globalSettingsService->method('getRateLimitUploadMaxAttempts')->willReturn(RATE_LIMIT_UPLOAD_MAX_ATTEMPTS);
-        $this->globalSettingsService->method('getRateLimitWindowSeconds')->willReturn(RATE_LIMIT_WINDOW_SECONDS);
-        $this->globalSettingsService->method('getRateLimitUploadCooldownSeconds')->willReturn(RATE_LIMIT_UPLOAD_COOLDOWN_SECONDS);
+        $this->rateLimitPolicyService->method('consumeUploadAttempt')->willReturn(null);
         $this->controller = new ImageUploadController(
             $this->imageUploadValidator,
             $this->imageUploadService,
             $requestIdentityService,
-            $this->rateLimitService,
-            $this->globalSettingsService,
+            $this->rateLimitPolicyService,
         );
     }
 

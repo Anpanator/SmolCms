@@ -424,6 +424,92 @@ class AuthControllerWebAuthnLoginTest extends FunctionalTestCase
         );
     }
 
+    public function testPasswordAndWebAuthnFailuresShareLoginRateLimitBucketsAndAuditContext(): void
+    {
+        $rawCredentialId = 'parity-key';
+        [$user] = $this->createKeyedUser('parity', $rawCredentialId, 'ES256');
+        $userId = IdTestUtils::requireId($user->getId());
+        $loginName = $user->getLoginName();
+
+        $wrongPassword = $this->postLogin($loginName, 'incorrect-password-456');
+        self::assertSame(HttpStatus::UNAUTHORIZED, $wrongPassword->getStatus());
+        self::assertSame(1, $this->rateLimitService->getCounter('login:name:' . $loginName));
+        self::assertSame(1, $this->rateLimitService->getCounter('login:client:' . self::CLIENT_ADDRESS));
+
+        $loginBody = $this->jsonBody($this->postLogin($loginName, self::PASSWORD));
+        self::assertTrue($loginBody['twoFactorRequired']);
+        self::assertSame(
+            1,
+            $this->rateLimitService->getCounter('login:name:' . $loginName),
+            'the password step of a second-factor login must not reset counters',
+        );
+        self::assertSame(1, $this->rateLimitService->getCounter('login:client:' . self::CLIENT_ADDRESS));
+
+        $challenge = $loginBody['publicKey']['challenge'];
+        $tampered = $this->assertionPayload(
+            $challenge,
+            $rawCredentialId,
+            'ES256',
+            signCount: 1,
+            signature: 'tampered-signature',
+        );
+        $this->assertEmptyError(
+            HttpStatus::UNAUTHORIZED,
+            $this->postJson('/api/login/webauthn', $tampered, bodyPresent: true),
+        );
+        self::assertSame(2, $this->rateLimitService->getCounter('login:name:' . $loginName));
+        self::assertSame(2, $this->rateLimitService->getCounter('login:client:' . self::CLIENT_ADDRESS));
+
+        $failures = $this->auditEntries($userId, AuditActionType::LOGIN_FAILED);
+        self::assertCount(2, $failures);
+        foreach ($failures as $failure) {
+            self::assertSame(
+                'login_name=' . $loginName . ';client=' . self::CLIENT_ADDRESS,
+                $failure['context'],
+            );
+        }
+
+        for ($attempt = 2; $attempt < RATE_LIMIT_LOGIN_MAX_FAILURES; $attempt++) {
+            $challenge = $this->refreshChallenge();
+            $this->assertEmptyError(
+                HttpStatus::UNAUTHORIZED,
+                $this->postJson(
+                    '/api/login/webauthn',
+                    $this->assertionPayload(
+                        $challenge,
+                        $rawCredentialId,
+                        'ES256',
+                        signCount: 1,
+                        signature: 'tampered-signature',
+                    ),
+                    bodyPresent: true,
+                ),
+            );
+        }
+        self::assertSame(
+            RATE_LIMIT_LOGIN_MAX_FAILURES,
+            $this->rateLimitService->getCounter('login:name:' . $loginName),
+        );
+        self::assertSame(
+            RATE_LIMIT_LOGIN_MAX_FAILURES,
+            $this->rateLimitService->getCounter('login:client:' . self::CLIENT_ADDRESS),
+        );
+
+        $blockedPassword = $this->postLogin($loginName, self::PASSWORD);
+        $this->assertEmptyError(HttpStatus::TOO_MANY_REQUESTS, $blockedPassword);
+        $retryAfter = $blockedPassword->getHeaders()[HttpHeader::RETRY_AFTER->value] ?? null;
+        self::assertIsString($retryAfter);
+        self::assertGreaterThan(0, (int)$retryAfter);
+        self::assertLessThanOrEqual(RATE_LIMIT_LOGIN_COOLDOWN_SECONDS, (int)$retryAfter);
+        $limitedEntries = $this->auditEntries(null, AuditActionType::RATE_LIMITED);
+        self::assertCount(1, $limitedEntries);
+        self::assertSame(
+            'login_name=' . $loginName . ';client=' . self::CLIENT_ADDRESS
+            . ';limit=login;retry_after=' . $retryAfter,
+            $limitedEntries[0]['context'],
+        );
+    }
+
     public function testRateLimitedAssertionReturns429WithRetryAfterAndAudit(): void
     {
         $rawCredentialId = 'rate-limit-key';

@@ -10,4 +10,9 @@ enum UserState: string
     case ACTIVE = 'active';
     case DISABLED = 'disabled';
     case BANNED = 'banned';
+
+    public static function isActive(string $state): bool
+    {
+        return $state === self::ACTIVE->value;
+    }
 }

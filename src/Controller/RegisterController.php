@@ -5,7 +5,6 @@ namespace SmolCms\Controller;
 
 use DateTime;
 use SmolCms\Data\Constant\AccessLevel;
-use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\UserState;
 use SmolCms\Data\Persistence\UserEntity;
@@ -13,38 +12,26 @@ use SmolCms\Data\Request\RegisterRequest;
 use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Authentication\PasswordService;
-use SmolCms\Service\DB\GlobalSettingsService;
-use SmolCms\Service\DB\RateLimitService;
+use SmolCms\Service\Core\RateLimitPolicyService;
 use SmolCms\Service\DB\UserService;
 
 readonly class RegisterController
 {
     public function __construct(
-        private UserService      $userService,
-        private PasswordService  $passwordService,
-        private RateLimitService $rateLimitService,
-        private GlobalSettingsService $globalSettingsService,
+        private UserService            $userService,
+        private PasswordService        $passwordService,
+        private RateLimitPolicyService $rateLimitPolicyService,
     )
     {
     }
 
     public function postAction(RegisterRequest $request): Response
     {
-        $clientAddress = $request->rawRequest->clientAddress ?? 'unknown';
-        $retryAfter = $this->rateLimitService->consume(
-            'register:client:' . $clientAddress,
-            $this->globalSettingsService->getRateLimitRegisterMaxAttempts(),
-            $this->globalSettingsService->getRateLimitRegisterWindowSeconds(),
-            $this->globalSettingsService->getRateLimitRegisterCooldownSeconds(),
-            null,
-            'register',
-            $clientAddress,
+        $retryAfter = $this->rateLimitPolicyService->consumeRegistrationAttempt(
+            $request->rawRequest->clientAddress,
         );
         if ($retryAfter !== null) {
-            return new Response(
-                HttpStatus::TOO_MANY_REQUESTS,
-                headers: [HttpHeader::RETRY_AFTER->value => (string)$retryAfter],
-            );
+            return RateLimitResponse::tooManyRequests($retryAfter);
         }
 
         $loginName = mb_trim($request->loginName);

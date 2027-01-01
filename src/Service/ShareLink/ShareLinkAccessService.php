@@ -147,7 +147,7 @@ readonly class ShareLinkAccessService extends EntityService
         }
         $ownerId = $link->getOwnerId();
         $owner = $this->userService->findOneById($ownerId);
-        if ($owner === null || $owner->getState() !== UserState::ACTIVE->value) {
+        if ($owner === null || !UserState::isActive($owner->getState())) {
             return null;
         }
         if (!$policy->ownerCanAccessTarget($ownerId, $normalizedParameters)) {

@@ -6,7 +6,6 @@ namespace SmolCms\Controller;
 
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\DateTimeFormat;
-use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\EmptyRequest;
 use SmolCms\Data\Request\IdRequest;
@@ -15,10 +14,9 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Authentication\ReauthenticationService;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
+use SmolCms\Service\Core\RateLimitPolicyService;
 use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\AuditLogQueryService;
-use SmolCms\Service\DB\GlobalSettingsService;
-use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Image\ImageQueryService;
@@ -34,8 +32,7 @@ readonly class ProfileController
         private UserService             $userService,
         private AuditLogQueryService    $auditLogQueryService,
         private ApiKeyService           $apiKeyService,
-        private RateLimitService        $rateLimitService,
-        private GlobalSettingsService   $globalSettingsService,
+        private RateLimitPolicyService  $rateLimitPolicyService,
         private ReauthenticationService $reauthenticationService,
     )
     {
@@ -66,19 +63,9 @@ readonly class ProfileController
         }
 
         $user = $this->requestIdentityService->requireUserData();
-        $retryAfter = $this->rateLimitService->consume(
-            'api-key:user:' . $user->id,
-            $this->globalSettingsService->getRateLimitApiKeyMaxAttempts(),
-            $this->globalSettingsService->getRateLimitWindowSeconds(),
-            $this->globalSettingsService->getRateLimitApiKeyCooldownSeconds(),
-            $user->id,
-            'api-key',
-        );
+        $retryAfter = $this->rateLimitPolicyService->consumeApiKeyAttempt($user->id);
         if ($retryAfter !== null) {
-            return new Response(
-                HttpStatus::TOO_MANY_REQUESTS,
-                headers: [HttpHeader::RETRY_AFTER->value => (string)$retryAfter],
-            );
+            return RateLimitResponse::tooManyRequests($retryAfter);
         }
         $apiKey = $this->apiKeyService->generateForUser($user->id);
         $this->reauthenticationService->consumeConfirmation();
