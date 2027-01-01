@@ -151,75 +151,129 @@ readonly class TaskCommentService extends EntityService
             $optionId,
             $customText,
         ): array {
-            $comment = $this->taskCommentEntityService->findOneForTask($taskId, $commentId);
-            if ($comment === null) {
-                throw new ProjectTaskNotFoundException('Comment not found.');
-            }
-            $decision = $this->taskCommentEntityService->findDecisionForComment($commentId);
-            if ($decision === null) {
-                throw new ProjectTaskValidationException('This comment is not a decision.');
-            }
-            if ($decision->getChosenOptionId() !== null) {
-                throw new ProjectTaskConflictException('This decision has already been resolved.');
-            }
-            if (($optionId !== null) === ($customText !== null)) {
-                throw new ProjectTaskValidationException('Provide exactly one of optionId or customText.');
-            }
-            if ($optionId !== null && $optionId <= 0) {
-                throw new ProjectTaskValidationException('Option ID must be positive.');
-            }
-
-            if ($optionId !== null) {
-                $chosenOption = $this->taskCommentEntityService->findOptionForDecision(
-                    (int)$decision->getId(),
-                    $optionId,
-                );
-                if ($chosenOption === null) {
-                    throw new ProjectTaskValidationException('The option does not belong to this decision.');
-                }
-            } else {
-                $customText = (string)$customText;
-                if (!mb_check_encoding($customText, 'UTF-8')) {
-                    throw new ProjectTaskValidationException('Custom decision text must be valid UTF-8.');
-                }
-                $customText = mb_trim($customText);
-                $length = mb_strlen($customText);
-                if ($length < 1 || $length > TaskCommentDecisionLimits::MAX_CUSTOM_TEXT_LENGTH) {
-                    throw new ProjectTaskValidationException(
-                        'Custom decision text must be between 1 and '
-                        . TaskCommentDecisionLimits::MAX_CUSTOM_TEXT_LENGTH . ' characters.'
-                    );
-                }
-                $options = $this->taskCommentEntityService->findOptionsForDecision((int)$decision->getId());
-                $nextPosition = 0;
-                foreach ($options as $existingOption) {
-                    $nextPosition = max($nextPosition, $existingOption->getPosition() + 1);
-                }
-                $chosenOption = new TaskCommentDecisionOptionEntity(
-                    id: null,
-                    decisionId: (int)$decision->getId(),
-                    label: TaskCommentDecisionLimits::CUSTOM_LABEL,
-                    text: $customText,
-                    position: $nextPosition,
-                );
-                $this->taskCommentEntityService->saveAsNew($chosenOption);
-            }
-
-            if (!$this->taskCommentEntityService->resolveIfUndecided(
-                $decision,
-                (int)$chosenOption->getId(),
-                $actorId,
-                $this->clock->now(),
-            )) {
-                throw new ProjectTaskConflictException('This decision has already been resolved.');
-            }
-
-            $resolvedComment = $this->taskCommentEntityService->findOneForTask($taskId, $commentId);
-            if ($resolvedComment === null) {
-                throw new ProjectTaskNotFoundException('Comment not found.');
-            }
+            $this->requireCommentForTask($taskId, $commentId);
+            $decision = $this->requireUndecidedDecision($commentId);
+            self::assertValidDecisionChoice($optionId, $customText);
+            $chosenOption = $this->resolveChosenOption($decision, $optionId, $customText);
+            $this->applyDecisionResolution($decision, $chosenOption, $actorId);
+            $resolvedComment = $this->requireCommentForTask($taskId, $commentId);
             return $this->buildComments([$resolvedComment], $actorId)[0];
         });
+    }
+
+    private function requireCommentForTask(int $taskId, int $commentId): TaskCommentEntity
+    {
+        $comment = $this->taskCommentEntityService->findOneForTask($taskId, $commentId);
+        if ($comment === null) {
+            throw new ProjectTaskNotFoundException('Comment not found.');
+        }
+        return $comment;
+    }
+
+    private function requireUndecidedDecision(int $commentId): TaskCommentDecisionEntity
+    {
+        $decision = $this->taskCommentEntityService->findDecisionForComment($commentId);
+        if ($decision === null) {
+            throw new ProjectTaskValidationException('This comment is not a decision.');
+        }
+        if ($decision->getChosenOptionId() !== null) {
+            throw new ProjectTaskConflictException('This decision has already been resolved.');
+        }
+        return $decision;
+    }
+
+    private static function assertValidDecisionChoice(?int $optionId, ?string $customText): void
+    {
+        if (($optionId !== null) === ($customText !== null)) {
+            throw new ProjectTaskValidationException('Provide exactly one of optionId or customText.');
+        }
+        if ($optionId !== null && $optionId <= 0) {
+            throw new ProjectTaskValidationException('Option ID must be positive.');
+        }
+    }
+
+    private function resolveChosenOption(
+        TaskCommentDecisionEntity $decision,
+        ?int $optionId,
+        ?string $customText,
+    ): TaskCommentDecisionOptionEntity {
+        if ($optionId !== null) {
+            return $this->requireDecisionOption($decision, $optionId);
+        }
+        return $this->createCustomDecisionOption($decision, $customText);
+    }
+
+    private function requireDecisionOption(
+        TaskCommentDecisionEntity $decision,
+        int $optionId,
+    ): TaskCommentDecisionOptionEntity {
+        $option = $this->taskCommentEntityService->findOptionForDecision(
+            (int)$decision->getId(),
+            $optionId,
+        );
+        if ($option === null) {
+            throw new ProjectTaskValidationException('The option does not belong to this decision.');
+        }
+        return $option;
+    }
+
+    private function createCustomDecisionOption(
+        TaskCommentDecisionEntity $decision,
+        ?string $customText,
+    ): TaskCommentDecisionOptionEntity {
+        $customText = $this->normalizeCustomDecisionText((string)$customText);
+        $decisionId = (int)$decision->getId();
+        $options = $this->taskCommentEntityService->findOptionsForDecision($decisionId);
+        $chosenOption = new TaskCommentDecisionOptionEntity(
+            id: null,
+            decisionId: $decisionId,
+            label: TaskCommentDecisionLimits::CUSTOM_LABEL,
+            text: $customText,
+            position: self::nextDecisionOptionPosition($options),
+        );
+        $this->taskCommentEntityService->saveAsNew($chosenOption);
+        return $chosenOption;
+    }
+
+    private static function normalizeCustomDecisionText(string $customText): string
+    {
+        if (!mb_check_encoding($customText, 'UTF-8')) {
+            throw new ProjectTaskValidationException('Custom decision text must be valid UTF-8.');
+        }
+        $customText = mb_trim($customText);
+        $length = mb_strlen($customText);
+        if ($length < 1 || $length > TaskCommentDecisionLimits::MAX_CUSTOM_TEXT_LENGTH) {
+            throw new ProjectTaskValidationException(
+                'Custom decision text must be between 1 and '
+                . TaskCommentDecisionLimits::MAX_CUSTOM_TEXT_LENGTH . ' characters.'
+            );
+        }
+        return $customText;
+    }
+
+    /** @param list<TaskCommentDecisionOptionEntity> $options */
+    private static function nextDecisionOptionPosition(array $options): int
+    {
+        $nextPosition = 0;
+        foreach ($options as $existingOption) {
+            $nextPosition = max($nextPosition, $existingOption->getPosition() + 1);
+        }
+        return $nextPosition;
+    }
+
+    private function applyDecisionResolution(
+        TaskCommentDecisionEntity $decision,
+        TaskCommentDecisionOptionEntity $chosenOption,
+        int $actorId,
+    ): void {
+        if (!$this->taskCommentEntityService->resolveIfUndecided(
+            $decision,
+            (int)$chosenOption->getId(),
+            $actorId,
+            $this->clock->now(),
+        )) {
+            throw new ProjectTaskConflictException('This decision has already been resolved.');
+        }
     }
 
     /**
@@ -295,43 +349,84 @@ readonly class TaskCommentService extends EntityService
      */
     private function buildComments(array $comments, int $actorId): array
     {
-        $commentIds = $comments
-            |> array_map(static fn(TaskCommentEntity $comment): ?int => $comment->getId(), ?)
-            |> array_filter(...)
-            |> array_values(...);
-        $decisions = $this->taskCommentEntityService->findDecisionsForComments($commentIds);
-        $decisionIds = $decisions
-            |> array_values(...)
-            |> array_map(static fn(TaskCommentDecisionEntity $decision): ?int => $decision->getId(), ?)
-            |> array_filter(...)
-            |> array_values(...);
-        $options = $this->taskCommentEntityService->findOptionsForDecisions($decisionIds);
+        $decisions = $this->taskCommentEntityService->findDecisionsForComments(
+            $this->collectCommentIds($comments),
+        );
+        $options = $this->taskCommentEntityService->findOptionsForDecisions(
+            $this->collectDecisionIds($decisions),
+        );
 
         $authorIds = array_map(
             static fn(TaskCommentEntity $comment): int => $comment->getAuthorId(),
             $comments,
         );
-        $deciderIds = $decisions
+        $deciderIds = $this->collectDeciderIds($decisions);
+        $users = $this->userService->findByIds(array_merge($authorIds, $deciderIds));
+
+        return $comments
+            |> array_map($this->projectComment(?, $actorId, $users, $decisions, $options), ?);
+    }
+
+    /**
+     * @param list<TaskCommentEntity> $comments
+     * @return list<int>
+     */
+    private function collectCommentIds(array $comments): array
+    {
+        return $comments
+            |> array_map(static fn(TaskCommentEntity $comment): ?int => $comment->getId(), ?)
+            |> array_filter(...)
+            |> array_values(...);
+    }
+
+    /**
+     * @param array<int, TaskCommentDecisionEntity> $decisions
+     * @return list<int>
+     */
+    private function collectDecisionIds(array $decisions): array
+    {
+        return $decisions
+            |> array_values(...)
+            |> array_map(static fn(TaskCommentDecisionEntity $decision): ?int => $decision->getId(), ?)
+            |> array_filter(...)
+            |> array_values(...);
+    }
+
+    /**
+     * @param array<int, TaskCommentDecisionEntity> $decisions
+     * @return list<int>
+     */
+    private function collectDeciderIds(array $decisions): array
+    {
+        return $decisions
             |> array_values(...)
             |> array_map(static fn(TaskCommentDecisionEntity $decision): ?int => $decision->getDecidedById(), ?)
             |> array_filter(...)
             |> array_values(...);
-        $users = $this->userService->findByIds(array_merge($authorIds, $deciderIds));
+    }
 
-        return array_map(
-            function (TaskCommentEntity $comment) use ($actorId, $users, $decisions, $options): array {
-                $decision = $decisions[$comment->getId()] ?? null;
-                $decisionId = $decision?->getId();
-                return $this->buildComment(
-                    $comment,
-                    $actorId,
-                    $users[$comment->getAuthorId()] ?? null,
-                    $decision,
-                    $decisionId === null ? [] : ($options[$decisionId] ?? []),
-                    $users,
-                );
-            },
-            $comments,
+    /**
+     * @param array<int, UserEntity> $users
+     * @param array<int, TaskCommentDecisionEntity> $decisions
+     * @param array<int, list<TaskCommentDecisionOptionEntity>> $options
+     * @return array<string, mixed>
+     */
+    private function projectComment(
+        TaskCommentEntity $comment,
+        int $actorId,
+        array $users,
+        array $decisions,
+        array $options,
+    ): array {
+        $decision = $decisions[$comment->getId()] ?? null;
+        $decisionId = $decision?->getId();
+        return $this->buildComment(
+            $comment,
+            $actorId,
+            $users[$comment->getAuthorId()] ?? null,
+            $decision,
+            $decisionId === null ? [] : ($options[$decisionId] ?? []),
+            $users,
         );
     }
 

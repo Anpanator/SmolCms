@@ -8,6 +8,7 @@ use DateTime;
 use SmolCms\Data\Business\Service;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\TaskCommentDecisionLimits;
+use SmolCms\Data\Persistence\TaskCommentDecisionOptionEntity;
 use SmolCms\Data\Persistence\TaskCommentEntity;
 use SmolCms\Exception\ProjectTaskConflictException;
 use SmolCms\Exception\ProjectTaskNotFoundException;
@@ -648,6 +649,54 @@ class TaskCommentServiceTest extends FunctionalTestCase
         self::assertSame(2, $customOption['position']);
         self::assertSame($customOption['id'], $resolved['decision']['chosenOptionId']);
         self::assertSame('decided', $resolved['decision']['status']);
+    }
+
+    public function testCustomResolutionAppendsAfterHighestExistingOptionPosition(): void
+    {
+        $owner = $this->createUserFixture('decision-position-owner', 'Decision Owner');
+        $fixture = $this->createProjectFixture($owner->getId(), 'DPS');
+        $task = $this->taskService->createTask(
+            $owner->getId(),
+            'Position task',
+            '',
+            5,
+            [$fixture['project']->getId()],
+        );
+        $taskId = $task['id'];
+        $comment = $this->taskCommentService->createComment(
+            $owner->getId(),
+            $taskId,
+            'Pick a position',
+            ['type' => 'simple'],
+        );
+        self::assertNotNull($comment);
+        $decision = $this->taskCommentEntityService->findDecisionForComment($comment['id']);
+        self::assertNotNull($decision);
+        $this->taskCommentEntityService->saveAsNew(new TaskCommentDecisionOptionEntity(
+            id: null,
+            decisionId: (int)$decision->getId(),
+            label: 'Later option',
+            text: 'Added at a higher position',
+            position: 5,
+        ));
+
+        $resolved = $this->taskCommentService->resolveDecision(
+            $owner->getId(),
+            $taskId,
+            $comment['id'],
+            null,
+            'New direction',
+        );
+        self::assertNotNull($resolved);
+        self::assertSame(
+            [0, 1, 5, 6],
+            array_column($resolved['decision']['options'], 'position'),
+        );
+        $customOption = $resolved['decision']['options'][3];
+        self::assertSame(TaskCommentDecisionLimits::CUSTOM_LABEL, $customOption['label']);
+        self::assertSame('New direction', $customOption['text']);
+        self::assertSame(6, $customOption['position']);
+        self::assertSame($customOption['id'], $resolved['decision']['chosenOptionId']);
     }
 
     public function testResolutionRejectsInvalidChoicesAndNonDecisionComments(): void
