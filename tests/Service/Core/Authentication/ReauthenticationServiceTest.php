@@ -178,6 +178,30 @@ class ReauthenticationServiceTest extends FunctionalTestCase
         ));
     }
 
+    public function testRequireFreshConfirmationRejectsMalformedStoredConfirmation(): void
+    {
+        $user = $this->createUser('gate-malformed');
+        $userId = IdTestUtils::requireId($user->getId());
+        $this->signIn($user);
+        $this->sessionService->setWebAuthnReauthConfirmation($userId);
+
+        foreach ([
+            'not-an-array',
+            [],
+            ['userId' => (string)$userId, 'expiresAt' => time() + 300, 'logoutGeneration' => 0],
+            ['userId' => $userId, 'expiresAt' => (string)(time() + 300), 'logoutGeneration' => 0],
+            ['userId' => $userId, 'expiresAt' => time() + 300, 'logoutGeneration' => '0'],
+        ] as $invalidConfirmation) {
+            $_SESSION['webauthn']['reauthConfirmation'] = $invalidConfirmation;
+            $response = $this->reauthenticationService->requireFreshConfirmation();
+            self::assertNotNull($response);
+            self::assertSame(HttpStatus::PRECONDITION_REQUIRED, $response->getStatus());
+            self::assertNull($response->getContent());
+            self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
+            self::assertFalse($this->reauthenticationService->consumeConfirmation());
+        }
+    }
+
     public function testApiKeyIdentityCannotUseSessionConfirmation(): void
     {
         $user = $this->createUser('gate-api');

@@ -1893,6 +1893,86 @@ export async function testAddingMultipleSecurityKeysRunsCeremonyAndUpdatesList()
     }
 }
 
+export async function testAddingSecurityKeyWithoutSecondFactorRetriesSameCredentialWithPasswordOnly() {
+    const fake = createFakeCredentialProvider({
+        onCreate: () => registrationCredential('new-key-1'),
+    });
+    let registerRequests = 0;
+    const mounted = await mountWebAuthnProfile({
+        credentialProvider: fake.provider,
+        registerHandler: (options) => {
+            registerRequests++;
+            if (registerRequests === 1) {
+                return {status: 428, body: null};
+            }
+            const payload = JSON.parse(options.body);
+            return {
+                status: 201,
+                body: {
+                    credential: makeCredential({
+                        id: payload.credential.id,
+                        name: payload.name,
+                        createdAt: '2026-12-30 12:00:00',
+                    }),
+                },
+            };
+        },
+        reauthOptions: {status: 200, body: {secondFactorRequired: false}},
+    });
+    const {view, fetchMock, restore} = mounted;
+    try {
+        await settle();
+        const section = webAuthnSection(view);
+        const form = section.querySelector('.profile-webauthn-add-form');
+        const input = section.querySelector('input[name="webauthnKeyName"]');
+        input.value = 'Work key';
+        await submitForm(form);
+        await settle(5);
+        assertEqual(registerRequests, 1);
+        assertEqual(fake.createCalls.length, 1);
+
+        const modal = await waitForReauthModal();
+        assertEqual(modal.querySelector('.reauth-submit')?.textContent, 'Verify password');
+        await submitReauthPassword(modal);
+
+        assertEqual(registerRequests, 2, 'password-only re-authentication should retry registration once');
+        assertEqual(fake.createCalls.length, 1, 'the browser registration response must be reused');
+        assertEqual(fake.getCalls.length, 0, 'no WebAuthn assertion should be requested without an enrolled method');
+        const optionsCalls = fetchMock.calls.filter(
+            (call) => call.url === RoutePath.API_REAUTH_OPTIONS && call.options.method === 'POST',
+        );
+        assertEqual(optionsCalls.length, 1);
+        assertDeepEqual(JSON.parse(optionsCalls[0].options.body), {});
+        const reauthCalls = fetchMock.calls.filter(
+            (call) => call.url === RoutePath.API_REAUTH && call.options.method === 'POST',
+        );
+        assertEqual(reauthCalls.length, 1);
+        assertDeepEqual(JSON.parse(reauthCalls[0].options.body), {password: 'correct-password-123'});
+        const registerCalls = fetchMock.calls.filter(
+            (call) => call.url === RoutePath.API_PROFILE_WEBAUTHN_POST && call.options.method === 'POST',
+        );
+        assertEqual(registerCalls.length, 2);
+        assertEqual(
+            registerCalls[0].options.body,
+            registerCalls[1].options.body,
+            'the retry should reuse the identical registration credential and body',
+        );
+        assertEqual(input.value, '');
+        const message = webAuthnMessage(section);
+        assertEqual(message?.textContent, 'Security key added.');
+        assertTrue(message?.classList.contains('form-message--success'));
+        assertFalse(message?.hidden);
+        assertDeepEqual(
+            webAuthnRows(section).map((row) => row.getAttribute('data-credential-id')),
+            ['new-key-1'],
+        );
+        assertFalse(section.querySelector('.profile-webauthn-add')?.disabled);
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+    } finally {
+        restore();
+    }
+}
+
 export async function testAddingSecurityKeyRetriesAfter428WithSameCredential() {
     const fake = createFakeCredentialProvider({
         onCreate: () => registrationCredential('new-key-1'),
@@ -2376,7 +2456,7 @@ export async function testDeletingSecurityKeyHandles428CancelAndReauthRetry() {
         const reauthCall = fetchMock.calls.find(
             (call) => call.url === RoutePath.API_REAUTH && call.options.method === 'POST',
         );
-        assertEqual(JSON.parse(reauthCall.options.body).password, 'correct-password-123');
+        assertDeepEqual(JSON.parse(reauthCall.options.body), {password: 'correct-password-123'});
         assertEqual(webAuthnRow(section, 'key-1'), null);
         assertFalse(section.querySelector('.profile-webauthn-empty')?.hidden);
         assertEqual(message.textContent, 'Security key deleted.');

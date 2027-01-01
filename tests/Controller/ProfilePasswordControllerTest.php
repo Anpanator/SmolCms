@@ -6,6 +6,7 @@ namespace SmolCms\Test\Controller;
 
 use DateTime;
 use PDO;
+use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpHeader;
@@ -16,6 +17,7 @@ use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Persistence\WebAuthnCredentialEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
+use SmolCms\Service\Core\Clock;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\AuditLogQueryService;
@@ -26,6 +28,7 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\TestLogFiles;
+use SmolCms\TestUtils\TestServices\ControllableClock;
 use SmolCms\TestUtils\UserFixtureTrait;
 use SmolCms\TestUtils\WebAuthnCredentialFixtureTrait;
 use SmolCms\TestUtils\WebAuthnTestUtils;
@@ -57,6 +60,30 @@ class ProfilePasswordControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private PDO $pdo;
+
+    #[Autowire]
+    private Clock $clock;
+
+    private ControllableClock $controllableClock;
+
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+        self::registerTestServices(
+            new Service(
+                identifier: Clock::class,
+                class: ControllableClock::class,
+            ),
+        );
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        self::assertInstanceOf(ControllableClock::class, $this->clock);
+        $this->controllableClock = $this->clock;
+        $this->controllableClock->setNow(new DateTime('2026-12-30 10:00:00'));
+    }
 
     protected function tearDown(): void
     {
@@ -141,6 +168,32 @@ class ProfilePasswordControllerTest extends FunctionalTestCase
         self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
         self::assertSame([], $this->auditEntries($userId, AuditActionType::USER_PASSWORD_CHANGED));
 
+        $other = $this->createUser('success-other');
+        $otherId = IdTestUtils::requireId($other->getId());
+        $this->sessionService->setWebAuthnReauthConfirmation($otherId);
+        $this->assertEmptyError(
+            HttpStatus::PRECONDITION_REQUIRED,
+            $this->dispatch(HttpMethod::POST, '/api/profile/password', $body),
+        );
+        $wrongUser = $this->userService->findOneById($userId);
+        self::assertNotNull($wrongUser);
+        self::assertTrue(password_verify(self::OLD_PASSWORD, $wrongUser->getPassword()));
+        self::assertSame([], $this->auditEntries($userId, AuditActionType::USER_PASSWORD_CHANGED));
+
+        $this->sessionService->setWebAuthnReauthConfirmation($userId);
+        $this->controllableClock->setNow(new DateTime('2026-12-30 10:05:00'));
+        $this->assertEmptyError(
+            HttpStatus::PRECONDITION_REQUIRED,
+            $this->dispatch(HttpMethod::POST, '/api/profile/password', $body),
+        );
+        $expired = $this->userService->findOneById($userId);
+        self::assertNotNull($expired);
+        self::assertTrue(password_verify(self::OLD_PASSWORD, $expired->getPassword()));
+        self::assertSame([], $this->auditEntries($userId, AuditActionType::USER_PASSWORD_CHANGED));
+        $this->controllableClock->setNow(new DateTime('2026-12-30 10:00:00'));
+
+        $reauthOptions = $this->jsonBody($this->dispatch(HttpMethod::POST, '/api/reauth/options', []));
+        self::assertSame(['secondFactorRequired' => false], $reauthOptions);
         $reauth = $this->dispatch(
             HttpMethod::POST,
             '/api/reauth',
@@ -220,9 +273,14 @@ class ProfilePasswordControllerTest extends FunctionalTestCase
         );
         $this->assertEmptyError(HttpStatus::FORBIDDEN, $passwordOnly);
         self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
+        $this->assertEmptyError(
+            HttpStatus::PRECONDITION_REQUIRED,
+            $this->dispatch(HttpMethod::POST, '/api/profile/password', $body),
+        );
         $unchanged = $this->userService->findOneById($userId);
         self::assertNotNull($unchanged);
         self::assertTrue(password_verify(self::OLD_PASSWORD, $unchanged->getPassword()));
+        self::assertSame([], $this->auditEntries($userId, AuditActionType::USER_PASSWORD_CHANGED));
 
         $options = $this->dispatch(HttpMethod::POST, '/api/reauth/options', []);
         self::assertSame(HttpStatus::OK, $options->getStatus());

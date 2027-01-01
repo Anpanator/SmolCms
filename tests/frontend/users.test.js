@@ -633,6 +633,63 @@ export async function testResetSecurityKeysConfirmsCancelPendingAndReportsSucces
     }
 }
 
+export async function testResetSecurityKeysWithoutSecondFactorRetriesWithPasswordOnly() {
+    const fake = createFakeCredentialProvider();
+    let resetRequests = 0;
+    const {view, fetchMock, restore} = await createLoadedView((url, options = {}) => {
+        const parsed = new URL(url, 'http://localhost');
+        if (parsed.pathname === RoutePath.API_USERS_WEBAUTHN_RESET && options.method === 'POST') {
+            resetRequests++;
+            return resetRequests === 1
+                ? {status: 428, body: null}
+                : {status: 204, body: null};
+        }
+        if (parsed.pathname === RoutePath.API_REAUTH_OPTIONS && options.method === 'POST') {
+            return {status: 200, body: {secondFactorRequired: false}};
+        }
+        if (parsed.pathname === RoutePath.API_REAUTH && options.method === 'POST') {
+            return {status: 204, body: null};
+        }
+        return undefined;
+    }, {credentialProvider: fake.provider});
+    try {
+        const modal = openEditModal(view, 2);
+        const resetButton = modal.querySelector('.user-edit-reset-keys-button');
+        resetButton.click();
+        const confirm = await resetConfirmDialog();
+        confirm.confirmButton.click();
+        await settle(5);
+        assertEqual(resetRequests, 1);
+
+        const reauthModal = await waitForReauthModal();
+        assertEqual(reauthModal.querySelector('.reauth-submit')?.textContent, 'Verify password');
+        await submitReauthPassword(reauthModal);
+
+        assertEqual(resetRequests, 2, 'password-only re-authentication should retry reset once');
+        assertEqual(fake.getCalls.length, 0, 'no WebAuthn assertion should be requested without an enrolled method');
+        const optionsCalls = reauthCalls(fetchMock).filter((call) => (
+            new URL(call.url, 'http://localhost').pathname === RoutePath.API_REAUTH_OPTIONS
+        ));
+        assertEqual(optionsCalls.length, 1);
+        assertDeepEqual(JSON.parse(optionsCalls[0].options.body), {});
+        const verificationCalls = reauthCalls(fetchMock).filter((call) => (
+            new URL(call.url, 'http://localhost').pathname === RoutePath.API_REAUTH
+        ));
+        assertEqual(verificationCalls.length, 1);
+        assertDeepEqual(JSON.parse(verificationCalls[0].options.body), {password: 'correct-password-123'});
+        const resetCallsMade = resetCalls(fetchMock);
+        assertEqual(resetCallsMade.length, 2);
+        assertEqual(resetCallsMade[0].url, resetCallsMade[1].url, 'the retry should target the same user');
+        assertEqual(document.querySelector('.modal-backdrop'), null);
+        const success = view.querySelector('.form-message--success');
+        assertTrue(success?.textContent.includes('Security keys reset'));
+        assertFalse(success?.hidden);
+    } finally {
+        closeAllModals();
+        restore();
+    }
+}
+
 export async function testResetSecurityKeysHandles428ReauthCancelAndRetry() {
     const fake = createFakeCredentialProvider();
     let resetRequests = 0;

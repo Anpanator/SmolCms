@@ -98,6 +98,9 @@ these controls and limitations before deploying it.
 * Step-up re-authentication is a shared session-only gate reusable by other
   account-login changes such as a password change. It requires the current
   password plus a fresh WebAuthn assertion when the actor has registered keys.
+  When the actor has no registered keys, the same gate accepts the current
+  password alone and requests no assertion. Administrator actions use the
+  reauthenticating actor's enrollment, never the target's.
   `POST /api/reauth/options` and `POST /api/reauth` reject API-key-only
   requests and never accept API-key identities; the options endpoint is not
   rate-limited. Verification failures on `POST /api/reauth` use the login

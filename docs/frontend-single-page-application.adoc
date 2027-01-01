@@ -93,11 +93,14 @@ prompts, unsupported browsers, pending controls, aborts, and returning to the
 password form are handled without exposing user data or navigating early.
 
 Sensitive account changes run through `executeWithReauth()` from `reauth.js`:
-an empty `428` opens the re-authentication modal, loads options from
-`POST /api/reauth/options`, collects the current password and, when required,
-a WebAuthn assertion through `webauthn.js`, posts to `POST /api/reauth`, and
-retries the original mutation once. A second `428` is returned unchanged;
-cancellation rejects with `ReauthError`, view aborts close the modal with
+an empty `428` opens the re-authentication modal and loads options from
+`POST /api/reauth/options`. With `secondFactorRequired: false`, it collects and
+posts only the current password and requests no assertion. With
+`secondFactorRequired: true`, it also collects and posts a WebAuthn assertion
+through `webauthn.js`. Administrator actions follow the reauthenticating
+actor's enrollment. After `POST /api/reauth` succeeds, the original mutation is
+retried once. A second `428` is returned unchanged; cancellation rejects with
+`ReauthError`, view aborts close the modal with
 `ApiAbortError`, and failed verification stays in the modal; when a second
 factor is required, the next attempt loads fresh assertion options. See
 <<_webauthn_verification>>.

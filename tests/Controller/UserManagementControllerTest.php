@@ -612,6 +612,111 @@ class UserManagementControllerTest extends FunctionalTestCase
         self::assertSame($newLoginName, $this->userService->findOneById($target->getId())->getLoginName());
     }
 
+    public function testUserUpdateLoginNameAcceptsPasswordOnlyReauthForActorWithoutKeys(): void
+    {
+        $token = bin2hex(random_bytes(5));
+        $target = $this->createUserFixture(
+            'users-login-password-target-' . $token,
+            'Login Password Target',
+            AccessLevel::NOVICE,
+        );
+        $actor = $this->createUserFixture(
+            'users-login-password-mod-' . $token,
+            'Login Password Mod',
+            AccessLevel::MOD,
+            password: $this->hashTestPassword(self::PASSWORD),
+        );
+        $actorId = IdTestUtils::requireId($actor->getId());
+        $this->signIn($actor);
+        self::assertFalse($this->credentialEntityService->hasByUserId($actorId));
+
+        $options = $this->jsonBody($this->postApi('/api/reauth/options', []));
+        self::assertSame(['secondFactorRequired' => false], $options);
+        $reauth = $this->postApi('/api/reauth', ['password' => self::PASSWORD]);
+        self::assertSame(HttpStatus::NO_CONTENT, $reauth->getStatus());
+        self::assertTrue($this->sessionService->hasValidWebAuthnReauthConfirmation($actorId));
+
+        $newLoginName = 'users-login-password-new-' . $token;
+        $response = $this->simulateUserUpdate($target->getId(), [
+            'loginName' => $newLoginName,
+            'displayName' => 'Login Password Updated',
+            'accessLevel' => AccessLevel::NOVICE->value,
+        ]);
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        self::assertSame($newLoginName, $this->userService->findOneById($target->getId())->getLoginName());
+        self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($actorId));
+        self::assertCount(1, $this->auditEntries($actorId, AuditActionType::USER_LOGIN_NAME_CHANGED));
+
+        $this->assertEmptyError(
+            HttpStatus::PRECONDITION_REQUIRED,
+            $this->simulateUserUpdate($target->getId(), [
+                'loginName' => 'users-login-password-reused-' . $token,
+                'displayName' => 'Must Not Update',
+                'accessLevel' => AccessLevel::NOVICE->value,
+            ]),
+        );
+        self::assertSame($newLoginName, $this->userService->findOneById($target->getId())->getLoginName());
+        self::assertCount(1, $this->auditEntries($actorId, AuditActionType::USER_LOGIN_NAME_CHANGED));
+    }
+
+    public function testUserUpdateLoginNameRequiresPasswordAndAssertionForKeyedActor(): void
+    {
+        $token = bin2hex(random_bytes(5));
+        $rawCredentialId = 'users-login-keyed-actor-' . $token;
+        $actor = $this->createUserFixture(
+            'users-login-keyed-mod-' . $token,
+            'Login Keyed Mod',
+            AccessLevel::MOD,
+            password: $this->hashTestPassword(self::PASSWORD),
+        );
+        $actorId = IdTestUtils::requireId($actor->getId());
+        $this->createWebAuthnCredentialFixture(
+            userId: $actorId,
+            credentialId: Base64Url::encode($rawCredentialId),
+            publicKey: WebAuthnTestUtils::expectedSpkiBase64Url('ES256'),
+            name: 'Login Actor Key',
+            transports: 'usb',
+        );
+        $target = $this->createUserFixture(
+            'users-login-keyed-target-' . $token,
+            'Login Keyed Target',
+            AccessLevel::NOVICE,
+        );
+        $this->signIn($actor);
+        $originalLoginName = $target->getLoginName();
+        $body = [
+            'loginName' => 'users-login-keyed-new-' . $token,
+            'displayName' => 'Must Not Update Without Assertion',
+            'accessLevel' => AccessLevel::NOVICE->value,
+        ];
+
+        $passwordOnly = $this->postApi('/api/reauth', ['password' => self::PASSWORD]);
+        $this->assertEmptyError(HttpStatus::FORBIDDEN, $passwordOnly);
+        self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($actorId));
+        $this->assertEmptyError(
+            HttpStatus::PRECONDITION_REQUIRED,
+            $this->simulateUserUpdate($target->getId(), $body),
+        );
+        self::assertSame($originalLoginName, $this->userService->findOneById($target->getId())->getLoginName());
+        self::assertSame([], $this->auditEntries($actorId, AuditActionType::USER_LOGIN_NAME_CHANGED));
+
+        $options = $this->jsonBody($this->postApi('/api/reauth/options', []));
+        self::assertTrue($options['secondFactorRequired']);
+        $assertion = $this->assertionPayload($options['publicKey']['challenge'], $rawCredentialId);
+        $reauth = $this->postApi('/api/reauth', [
+            'password' => self::PASSWORD,
+            'credential' => $assertion,
+        ]);
+        self::assertSame(HttpStatus::NO_CONTENT, $reauth->getStatus());
+        self::assertTrue($this->sessionService->hasValidWebAuthnReauthConfirmation($actorId));
+
+        $response = $this->simulateUserUpdate($target->getId(), $body);
+        self::assertSame(HttpStatus::OK, $response->getStatus());
+        self::assertSame($body['loginName'], $this->userService->findOneById($target->getId())->getLoginName());
+        self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($actorId));
+        self::assertCount(1, $this->auditEntries($actorId, AuditActionType::USER_LOGIN_NAME_CHANGED));
+    }
+
     public function testAdminWebAuthnResetRequiresSessionModAndValidId(): void
     {
         $token = bin2hex(random_bytes(4));
@@ -898,6 +1003,8 @@ class UserManagementControllerTest extends FunctionalTestCase
         self::assertNotNull($actorId);
         self::assertFalse($this->credentialEntityService->hasByUserId($actorId));
 
+        $options = $this->jsonBody($this->postApi('/api/reauth/options', []));
+        self::assertSame(['secondFactorRequired' => false], $options);
         $reauth = $this->postApi('/api/reauth', ['password' => self::PASSWORD]);
         self::assertSame(HttpStatus::NO_CONTENT, $reauth->getStatus());
         self::assertTrue($this->sessionService->hasValidWebAuthnReauthConfirmation($actorId));
@@ -909,6 +1016,10 @@ class UserManagementControllerTest extends FunctionalTestCase
         $entries = $this->auditEntries($actorId, AuditActionType::WEBAUTHN_CREDENTIAL_RESET);
         self::assertCount(1, $entries);
         self::assertSame('target_user_id=' . $targetId . ';removed=1', $entries[0]['context']);
+
+        $this->assertEmptyError(HttpStatus::PRECONDITION_REQUIRED, $this->simulateReset($targetId));
+        self::assertSame(0, $this->credentialEntityService->countByUserId($targetId));
+        self::assertCount(1, $this->auditEntries($actorId, AuditActionType::WEBAUTHN_CREDENTIAL_RESET));
     }
 
     public function testAdminWebAuthnResetAcceptsPasswordAndAssertionReauth(): void

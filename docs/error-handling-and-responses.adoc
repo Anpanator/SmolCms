@@ -21,7 +21,10 @@ oversized messages.
 step-up re-authentication confirmation is missing, expired, consumed, or bound
 to another user. Failed re-authentication attempts return an empty `403` while
 keeping the session valid; rate-limited attempts return an empty `429` with
-`Retry-After`. Passwords, assertions, signatures, and keys are never logged.
+`Retry-After`. Actors without enrolled keys need only the correct password;
+enrolled actors also need a fresh valid assertion. Failed re-authentication or
+a rejected confirmation performs no sensitive mutation and records no successful
+action audit. Passwords, assertions, signatures, and keys are never logged.
 See <<_security_considerations>>.
 
 Startup failures from startup actions are caught by `ApplicationCore::init()`,

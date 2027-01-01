@@ -244,8 +244,9 @@ The options endpoint is not rate-limited.
 verifies the current password. When the user has registered keys, a valid
 assertion from one of those keys is also required; successful assertions apply
 the sign-counter rule and update `sign_count` and `last_used_at`. Without keys,
-the password alone suffices. Every attempt clears or consumes the pending
-challenge; malformed requests fail validation before reaching verification.
+the password alone suffices and no assertion is requested or required. Every
+attempt clears or consumes the pending challenge; malformed requests fail
+validation before reaching verification.
 Success stores a single-use confirmation bound to the user and logout
 generation with a five-minute expiry and returns `204`; it does not rotate or
 replace the session identity, update `last_login`, or record a successful
@@ -262,18 +263,23 @@ A gated sensitive mutation requires a fresh confirmation before it runs; a
 missing, expired, consumed, or wrong-user confirmation returns an empty `428
 Precondition Required`. Each confirmation authorizes at most one successful
 mutation. Confirmations are also cleared by logout, user changes, and session
-security invalidation. API-key generation, rotation/replacement, and deletion
-always use the applicable gate: fresh WebAuthn step-up when the user has an
-enrolled second factor, and password-only re-authentication otherwise. Missing,
-invalid, expired, or reused applicable confirmations reject without mutation.
+security invalidation. Password changes, WebAuthn registration and deletion,
+administrator reset, and login-name changes use the reauthenticating actor's
+enrollment: enrolled actors need password plus WebAuthn, while actors without
+keys use password-only re-authentication. API-key generation, rotation/replacement,
+and deletion always use the applicable gate: fresh WebAuthn step-up when the user
+has an enrolled second factor, and password-only re-authentication otherwise.
+Missing, invalid, expired, or reused applicable confirmations reject without
+mutation or a successful action audit.
 
 === Frontend re-authentication prompt
 
 Sensitive UI mutations use `executeWithReauth()` from `public/js/reauth.js`. An
-empty `428` opens an accessible modal that loads `POST /api/reauth/options`,
-asks for the current password, and requires a WebAuthn assertion when
-`secondFactorRequired` is true; once `POST /api/reauth` succeeds, the mutation
-is retried once. A second `428` is returned to the caller unchanged. Cancelling
+empty `428` opens an accessible modal that loads `POST /api/reauth/options` and
+asks for the current password. When `secondFactorRequired` is false, it posts
+only the password and requests no assertion; when true, it requests and posts a
+WebAuthn assertion. Once `POST /api/reauth` succeeds, the mutation is retried
+once. A second `428` is returned to the caller unchanged. Cancelling
 rejects with `ReauthError`; aborting the view signal closes the modal and rejects
 with `ApiAbortError`.
 

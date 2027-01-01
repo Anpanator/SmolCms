@@ -357,6 +357,8 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
         self::assertSame(0, $this->credentialEntityService->countByUserId($userId));
         self::assertSame([], $this->auditEntries($userId, AuditActionType::WEBAUTHN_CREDENTIAL_REGISTERED));
 
+        $reauthOptions = $this->jsonBody($this->dispatch(HttpMethod::POST, '/api/reauth/options', []));
+        self::assertSame(['secondFactorRequired' => false], $reauthOptions);
         $reauth = $this->dispatch(
             HttpMethod::POST,
             '/api/reauth',
@@ -742,6 +744,28 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
             $this->credentialEntityService->findOneByCredentialIdHash(hash('sha256', $first->getCredentialId())),
         );
 
+        $this->sessionService->setWebAuthnReauthConfirmation($otherId);
+        $this->assertEmptyError(
+            HttpStatus::PRECONDITION_REQUIRED,
+            $this->deleteCredential($first->getCredentialId()),
+        );
+        self::assertNotNull(
+            $this->credentialEntityService->findOneByCredentialIdHash(hash('sha256', $first->getCredentialId())),
+        );
+        self::assertSame([], $this->auditEntries($ownerId, AuditActionType::WEBAUTHN_CREDENTIAL_REMOVED));
+
+        $this->sessionService->setWebAuthnReauthConfirmation($ownerId);
+        $this->controllableClock->setNow(new DateTime('2026-12-30 10:05:00'));
+        $this->assertEmptyError(
+            HttpStatus::PRECONDITION_REQUIRED,
+            $this->deleteCredential($first->getCredentialId()),
+        );
+        self::assertNotNull(
+            $this->credentialEntityService->findOneByCredentialIdHash(hash('sha256', $first->getCredentialId())),
+        );
+        self::assertSame([], $this->auditEntries($ownerId, AuditActionType::WEBAUTHN_CREDENTIAL_REMOVED));
+        $this->controllableClock->setNow(new DateTime('2026-12-30 10:00:00'));
+
         $this->sessionService->setWebAuthnReauthConfirmation($ownerId);
         foreach ([
             $foreign->getCredentialId(),
@@ -804,6 +828,194 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
         self::assertSame(0, $this->credentialEntityService->countByUserId($ownerId));
         self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($ownerId));
         self::assertCount(2, $this->auditEntries($ownerId, AuditActionType::WEBAUTHN_CREDENTIAL_REMOVED));
+    }
+
+    public function testKeyedRegistrationRequiresPasswordAndAssertionAndRejectsInvalidConfirmations(): void
+    {
+        $rawCredentialId = 'profile-keyed-enrolled';
+        $user = $this->createUser('keyed-register');
+        $userId = IdTestUtils::requireId($user->getId());
+        $this->createWebAuthnCredentialFixture(
+            userId: $userId,
+            credentialId: Base64Url::encode($rawCredentialId),
+            publicKey: WebAuthnTestUtils::expectedSpkiBase64Url('ES256'),
+            name: 'Enrolled Key',
+            transports: 'usb',
+        );
+        $other = $this->createUser('keyed-register-other');
+        $otherId = IdTestUtils::requireId($other->getId());
+        $this->signIn($user);
+
+        $registrationOptions = $this->jsonBody($this->dispatch(HttpMethod::POST, '/api/profile/webauthn/options', []));
+        $newRawCredentialId = 'profile-keyed-registration';
+        $body = [
+            'name' => 'New Key',
+            'credential' => $this->registrationPayload(
+                $registrationOptions['challenge'],
+                $newRawCredentialId,
+            ),
+        ];
+
+        $this->assertEmptyError(
+            HttpStatus::PRECONDITION_REQUIRED,
+            $this->dispatch(HttpMethod::POST, '/api/profile/webauthn', $body),
+        );
+        self::assertSame(1, $this->credentialEntityService->countByUserId($userId));
+        self::assertSame([], $this->auditEntries($userId, AuditActionType::WEBAUTHN_CREDENTIAL_REGISTERED));
+
+        $passwordOnly = $this->dispatch(
+            HttpMethod::POST,
+            '/api/reauth',
+            ['password' => self::PASSWORD],
+        );
+        $this->assertEmptyError(HttpStatus::FORBIDDEN, $passwordOnly);
+        self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
+        $this->assertEmptyError(
+            HttpStatus::PRECONDITION_REQUIRED,
+            $this->dispatch(HttpMethod::POST, '/api/profile/webauthn', $body),
+        );
+        self::assertSame(1, $this->credentialEntityService->countByUserId($userId));
+        self::assertSame([], $this->auditEntries($userId, AuditActionType::WEBAUTHN_CREDENTIAL_REGISTERED));
+
+        $this->sessionService->setWebAuthnReauthConfirmation($otherId);
+        $this->assertEmptyError(
+            HttpStatus::PRECONDITION_REQUIRED,
+            $this->dispatch(HttpMethod::POST, '/api/profile/webauthn', $body),
+        );
+        self::assertSame(1, $this->credentialEntityService->countByUserId($userId));
+        self::assertSame([], $this->auditEntries($userId, AuditActionType::WEBAUTHN_CREDENTIAL_REGISTERED));
+
+        $this->sessionService->setWebAuthnReauthConfirmation($userId);
+        $this->controllableClock->setNow(new DateTime('2026-12-30 10:05:00'));
+        $this->assertEmptyError(
+            HttpStatus::PRECONDITION_REQUIRED,
+            $this->dispatch(HttpMethod::POST, '/api/profile/webauthn', $body),
+        );
+        self::assertSame(1, $this->credentialEntityService->countByUserId($userId));
+        self::assertSame([], $this->auditEntries($userId, AuditActionType::WEBAUTHN_CREDENTIAL_REGISTERED));
+        $this->controllableClock->setNow(new DateTime('2026-12-30 10:00:00'));
+
+        $reauthOptions = $this->jsonBody($this->dispatch(HttpMethod::POST, '/api/reauth/options', []));
+        self::assertTrue($reauthOptions['secondFactorRequired']);
+        $assertion = $this->assertionPayload(
+            $reauthOptions['publicKey']['challenge'],
+            $rawCredentialId,
+            'ES256',
+            signCount: 1,
+        );
+        $reauth = $this->dispatch(
+            HttpMethod::POST,
+            '/api/reauth',
+            ['password' => self::PASSWORD, 'credential' => $assertion],
+        );
+        self::assertSame(HttpStatus::NO_CONTENT, $reauth->getStatus());
+        self::assertTrue($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
+
+        $success = $this->dispatch(HttpMethod::POST, '/api/profile/webauthn', $body);
+        self::assertSame(HttpStatus::CREATED, $success->getStatus());
+        self::assertSame(2, $this->credentialEntityService->countByUserId($userId));
+        self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
+        self::assertCount(1, $this->auditEntries($userId, AuditActionType::WEBAUTHN_CREDENTIAL_REGISTERED));
+
+        $secondOptions = $this->jsonBody($this->dispatch(HttpMethod::POST, '/api/profile/webauthn/options', []));
+        $secondBody = [
+            'name' => 'Must Not Register',
+            'credential' => $this->registrationPayload(
+                $secondOptions['challenge'],
+                'profile-keyed-reused-confirmation',
+            ),
+        ];
+        $this->assertEmptyError(
+            HttpStatus::PRECONDITION_REQUIRED,
+            $this->dispatch(HttpMethod::POST, '/api/profile/webauthn', $secondBody),
+        );
+        self::assertSame(2, $this->credentialEntityService->countByUserId($userId));
+        self::assertCount(1, $this->auditEntries($userId, AuditActionType::WEBAUTHN_CREDENTIAL_REGISTERED));
+    }
+
+    public function testDeletionUsesActorEnrollmentForPasswordOnlyAndPasswordPlusAssertion(): void
+    {
+        $rawCredentialId = 'profile-delete-enrolled';
+        $owner = $this->createUser('delete-keyed-owner');
+        $ownerId = IdTestUtils::requireId($owner->getId());
+        $credential = $this->createWebAuthnCredentialFixture(
+            userId: $ownerId,
+            credentialId: Base64Url::encode($rawCredentialId),
+            publicKey: WebAuthnTestUtils::expectedSpkiBase64Url('ES256'),
+            name: 'Enrolled Key',
+            transports: 'usb',
+        );
+        $foreign = $this->createWebAuthnCredentialFixture(
+            userId: $ownerId,
+            credentialId: Base64Url::encode('profile-delete-foreign'),
+            name: 'Foreign Key',
+        );
+        $passwordOnlyActor = $this->createUser('delete-password-only-actor');
+        $passwordOnlyActorId = IdTestUtils::requireId($passwordOnlyActor->getId());
+        $this->signIn($owner);
+
+        $passwordOnly = $this->dispatch(
+            HttpMethod::POST,
+            '/api/reauth',
+            ['password' => self::PASSWORD],
+        );
+        $this->assertEmptyError(HttpStatus::FORBIDDEN, $passwordOnly);
+        self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($ownerId));
+        $this->assertEmptyError(
+            HttpStatus::PRECONDITION_REQUIRED,
+            $this->deleteCredential($credential->getCredentialId()),
+        );
+        self::assertNotNull($this->credentialEntityService->findOneByCredentialIdHash(
+            hash('sha256', $credential->getCredentialId()),
+        ));
+        self::assertSame([], $this->auditEntries($ownerId, AuditActionType::WEBAUTHN_CREDENTIAL_REMOVED));
+
+        $reauthOptions = $this->jsonBody($this->dispatch(HttpMethod::POST, '/api/reauth/options', []));
+        self::assertTrue($reauthOptions['secondFactorRequired']);
+        $assertion = $this->assertionPayload(
+            $reauthOptions['publicKey']['challenge'],
+            $rawCredentialId,
+            'ES256',
+            signCount: 1,
+        );
+        $reauth = $this->dispatch(
+            HttpMethod::POST,
+            '/api/reauth',
+            ['password' => self::PASSWORD, 'credential' => $assertion],
+        );
+        self::assertSame(HttpStatus::NO_CONTENT, $reauth->getStatus());
+        self::assertTrue($this->sessionService->hasValidWebAuthnReauthConfirmation($ownerId));
+
+        $deleted = $this->deleteCredential($credential->getCredentialId());
+        self::assertSame(HttpStatus::NO_CONTENT, $deleted->getStatus());
+        self::assertNull($deleted->getContent());
+        self::assertNull($this->credentialEntityService->findOneByCredentialIdHash(
+            hash('sha256', $credential->getCredentialId()),
+        ));
+        self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($ownerId));
+        self::assertCount(1, $this->auditEntries($ownerId, AuditActionType::WEBAUTHN_CREDENTIAL_REMOVED));
+
+        $this->signIn($passwordOnlyActor);
+        $passwordOnlyOptions = $this->jsonBody($this->dispatch(HttpMethod::POST, '/api/reauth/options', []));
+        self::assertSame(['secondFactorRequired' => false], $passwordOnlyOptions);
+        $passwordOnlyReauth = $this->dispatch(
+            HttpMethod::POST,
+            '/api/reauth',
+            ['password' => self::PASSWORD],
+        );
+        self::assertSame(HttpStatus::NO_CONTENT, $passwordOnlyReauth->getStatus());
+        self::assertTrue($this->sessionService->hasValidWebAuthnReauthConfirmation($passwordOnlyActorId));
+
+        $notFound = $this->deleteCredential($foreign->getCredentialId());
+        $this->assertEmptyError(HttpStatus::NOT_FOUND, $notFound);
+        self::assertNotNull($this->credentialEntityService->findOneByCredentialIdHash(
+            hash('sha256', $foreign->getCredentialId()),
+        ));
+        self::assertTrue(
+            $this->sessionService->hasValidWebAuthnReauthConfirmation($passwordOnlyActorId),
+            'an unsuccessful owner-scoped deletion must not consume the confirmation',
+        );
+        self::assertSame([], $this->auditEntries($passwordOnlyActorId, AuditActionType::WEBAUTHN_CREDENTIAL_REMOVED));
     }
 
     public function testRemovingLastKeyKeepsSessionAndDisablesFutureTwoFactorLogins(): void
@@ -934,6 +1146,34 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
             HttpMethod::DELETE,
             '/api/profile/webauthn/' . $credentialId,
         );
+    }
+
+    /** @return array<string, mixed> */
+    private function assertionPayload(
+        string $challenge,
+        string $rawCredentialId,
+        string $algorithm,
+        int $signCount,
+    ): array {
+        $authData = WebAuthnTestUtils::assertionAuthenticatorData($signCount, 0x01);
+        $clientDataJson = WebAuthnTestUtils::clientDataJson('webauthn.get', $challenge);
+        $response = WebAuthnTestUtils::assertionResponse(
+            $challenge,
+            $algorithm,
+            $authData,
+            $clientDataJson,
+            $rawCredentialId,
+        );
+        return [
+            'id' => $response->credentialId,
+            'rawId' => $response->credentialId,
+            'type' => 'public-key',
+            'response' => [
+                'clientDataJSON' => $response->clientDataJson,
+                'authenticatorData' => $response->authenticatorData,
+                'signature' => $response->signature,
+            ],
+        ];
     }
 
     /**

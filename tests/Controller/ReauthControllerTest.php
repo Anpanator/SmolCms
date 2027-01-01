@@ -238,11 +238,13 @@ class ReauthControllerTest extends FunctionalTestCase
                 $stored->getLastUsedAt()?->format(DateTimeFormat::SQL),
             );
 
+            self::assertTrue($this->sessionService->consumeWebAuthnReauthConfirmation($userId));
             $replay = $this->postReauth('/api/reauth', [
                 'password' => self::PASSWORD,
                 'credential' => $assertion,
             ]);
             $this->assertErrorStatus(HttpStatus::FORBIDDEN, $replay);
+            self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
             $afterReplay = $this->credentialEntityService->findOneByCredentialIdHash(hash('sha256', $credentialId));
             self::assertSame(1, $afterReplay?->getSignCount(), 'replayed assertion must not advance the counter');
         }
