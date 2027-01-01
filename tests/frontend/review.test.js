@@ -127,6 +127,31 @@ export async function testReviewIsDeniedBelowMod() {
     }
 }
 
+export async function testModQueueUsesSharedReviewQueueLayoutShell() {
+    const {view, restore} = await createViewWith(500);
+    try {
+        assertTrue(view.classList.contains('review-page'));
+        assertEqual(view.getAttribute('aria-label'), 'Mod Queue');
+        assertEqual(
+            view.querySelector('.review-workspace > .review-image-panel')?.getAttribute('aria-label'),
+            'Full-size image for review',
+        );
+        assertEqual(
+            JSON.stringify([...view.querySelectorAll('.review-sidebar > *')].map((child) => child.className)),
+            JSON.stringify([
+                'review-title',
+                'form-message',
+                'review-metadata-panel',
+                'review-actions',
+                'review-hotkeys',
+                'review-queue-panel',
+            ]),
+        );
+    } finally {
+        restore();
+    }
+}
+
 export async function testModQueueShowsDownloadImageAndActiveMetadata() {
     const {view, fetchMock, restore} = await createViewWith(500);
     try {

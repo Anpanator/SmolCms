@@ -119,6 +119,7 @@ export async function testTouchedFrontendSourcesUseSharedRouteConstants() {
         'quickTags.js',
         'tagList.js',
         'imageTaggingWorkspace.js',
+        'reviewQueueLayout.js',
         'views/auditLog.js',
         'views/deleteQueue.js',
         'views/expenseCalculator.js',

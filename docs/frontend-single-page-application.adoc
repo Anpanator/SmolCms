@@ -17,10 +17,10 @@ Client-page GET routes return this shell, so deep links survive reloads.
 * `session.js` owns session state, CSRF, theme, and quick-tags settings;
   `theme.js` applies `data-theme` and `color-scheme`.
 * View modules live in `views/`. Shared helpers include `paginatedTable.js`,
-  `moderationQueue.js`, `forms.js`, `modal.js`, `reauth.js`, `webauthn.js`,
-  `autoSuggest.js`, `searchBox.js`, `tagNames.js`, `tagLinks.js`, `hotkeys.js`,
-  `imageTaggingWorkspace.js`, `imageDetails.js`, `imageRating.js`, `tagList.js`,
-  `quickTags.js`, `shareLinks.js`, and
+  `moderationQueue.js`, `reviewQueueLayout.js`, `forms.js`, `modal.js`,
+  `reauth.js`, `webauthn.js`, `autoSuggest.js`, `searchBox.js`, `tagNames.js`,
+  `tagLinks.js`, `hotkeys.js`, `imageTaggingWorkspace.js`, `imageDetails.js`,
+  `imageRating.js`, `tagList.js`, `quickTags.js`, `shareLinks.js`, and
   `expenseCalculator/{dates,money,model,shareLinkModal,transactionModal,workspace}.js`.
   `public/js/webauthn.js` provides feature detection, option and credential
   conversion (`createWebAuthnCredential()`, `getWebAuthnAssertion()`), and
@@ -223,8 +223,11 @@ button and `Delete` hotkey move an image to the delete queue immediately and
 open the previous visible neighbor (or home) using history replacement. The
 Tagme view offers the same Mod Actions section and `Delete` shortcut to
 moderators; deleting its current image loads the next random Tagme image or
-shows the empty-queue notice. The delete queue mirrors the
-moderation queue with Restore and permanent Delete actions; permanent deletion
+shows the empty-queue notice. The Mod Queue and Delete Queue share
+`reviewQueueLayout.js` for the page layout, image viewer panels, action buttons,
+hotkey legend, queue item renderer, and moderation-queue wiring; each view
+supplies its labels, URL builders, and action handlers. The delete queue adds
+Restore and permanent Delete actions plus Delete All; permanent deletion
 requires confirmation. Tag suggestions whose image no longer exists remain
 reviewable: the viewer shows `image deleted/missing` instead of an image,
 approval is unavailable, and rejection remains available. An image that

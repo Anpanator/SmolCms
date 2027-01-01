@@ -126,6 +126,35 @@ export async function testDeleteQueueIsDeniedBelowMod() {
     }
 }
 
+export async function testDeleteQueueUsesSharedReviewQueueLayoutShell() {
+    const {view, restore} = await createViewWith(500);
+    try {
+        assertTrue(view.classList.contains('review-page'));
+        assertEqual(view.getAttribute('aria-label'), 'Delete Queue');
+        assertEqual(
+            view.querySelector('.review-workspace > .review-image-panel')?.getAttribute('aria-label'),
+            'Full-size deleted image',
+        );
+        assertEqual(
+            JSON.stringify([...view.querySelectorAll('.review-sidebar > *')].map((child) => child.className)),
+            JSON.stringify([
+                'review-title',
+                'form-message',
+                'review-metadata-panel',
+                'review-actions',
+                'review-hotkeys',
+                'review-queue-panel',
+            ]),
+        );
+        assertEqual(
+            [...view.querySelectorAll('.review-actions [data-action]')].map((button) => button.getAttribute('data-action')).join('|'),
+            'restore|delete|delete-all',
+        );
+    } finally {
+        restore();
+    }
+}
+
 export async function testDeleteQueueShowsDownloadImageAndActiveMetadata() {
     const {view, fetchMock, restore} = await createViewWith(500);
     try {
