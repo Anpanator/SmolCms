@@ -7,6 +7,7 @@ namespace SmolCms\Test\Service\Core\Session;
 use DateTime;
 use PHPUnit\Framework\MockObject\Stub;
 use SmolCms\Data\DTO\SessionUserData;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\WebAuthn\Base64Url;
@@ -22,9 +23,7 @@ class WebAuthnSessionStateTest extends SimpleTestCase
 
     private ControllableClock $clock;
     private SessionService $sessionService;
-
-    /** @var array<string, mixed> */
-    private array $originalCookie;
+    private RequestInput $requestInput;
 
     /** @var array<string, mixed> */
     private array $originalSession;
@@ -32,25 +31,21 @@ class WebAuthnSessionStateTest extends SimpleTestCase
     /** @var array<string, int|string|bool> */
     private array $originalCookieParams;
 
-    /** @var array<string, mixed> */
-    private array $originalServer;
-
     protected function setUp(): void
     {
         parent::setUp();
-        $this->originalCookie = $_COOKIE;
         $this->originalSession = $_SESSION ?? [];
         $this->originalCookieParams = session_get_cookie_params();
-        $this->originalServer = $_SERVER;
         $this->closeActiveSession();
-        $_COOKIE = [];
         $_SESSION = [];
 
         $this->clock = new ControllableClock();
         $this->clock->setNow(new DateTime('2026-12-30 10:00:00'));
+        $this->requestInput = new RequestInput(server: [], cookies: []);
         $this->sessionService = new SessionService(
             auditLogService: $this->auditLogService,
             clock: $this->clock,
+            requestInput: $this->requestInput,
         );
     }
 
@@ -58,9 +53,7 @@ class WebAuthnSessionStateTest extends SimpleTestCase
     {
         $this->closeActiveSession();
         session_set_cookie_params($this->originalCookieParams);
-        $_COOKIE = $this->originalCookie;
         $_SESSION = $this->originalSession;
-        $_SERVER = $this->originalServer;
         parent::tearDown();
     }
 

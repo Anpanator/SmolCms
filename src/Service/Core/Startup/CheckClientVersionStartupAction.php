@@ -7,26 +7,24 @@ namespace SmolCms\Service\Core\Startup;
 use SmolCms\Exception\ClientVersionMismatchException;
 use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\DeployedCommitHash;
+use SmolCms\Service\Core\RequestInput;
 
 /**
  * Rejects stale browser builds before session state is resumed or mutated.
  *
- * Runs before request mapping, so it reads the raw server variable directly.
- * The presented value is untrusted input: it is never included in an
- * exception message or log message.
+ * Runs before request mapping, so it reads the raw server variable from the
+ * shared request input snapshot. The presented value is untrusted input: it
+ * is never included in an exception message or log message.
  */
 readonly class CheckClientVersionStartupAction implements StartupAction
 {
     public const string SERVER_VARIABLE = 'HTTP_X_SMOLCMS_COMMIT_HASH';
     private const int MAX_HASH_LENGTH = 40;
 
-    /**
-     * @param array<string, mixed>|null $serverVariables Test seam for $_SERVER.
-     */
     public function __construct(
         private DeployedCommitHash $deployedCommitHash,
         private ContextService $contextService,
-        private ?array $serverVariables = null,
+        private RequestInput $requestInput,
     )
     {
     }
@@ -42,7 +40,7 @@ readonly class CheckClientVersionStartupAction implements StartupAction
             return;
         }
 
-        $serverVariables = $this->serverVariables ?? $_SERVER;
+        $serverVariables = $this->requestInput->getServer();
         if (!array_key_exists(self::SERVER_VARIABLE, $serverVariables)) {
             return;
         }

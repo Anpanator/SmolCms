@@ -18,6 +18,7 @@ use SmolCms\Service\Core\CliCommandHandler;
 use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\CorsService;
 use SmolCms\Service\Core\DeployedCommitHash;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Core\RequestSchemeResolver;
 use SmolCms\Service\Core\Router;
 use SmolCms\Service\Core\ServiceBuilder;
@@ -176,12 +177,13 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
                 'securityService' => SessionSecurityService::class,
                 'clock' => Clock::class,
                 'sessionHandler' => SessionHandler::class,
+                'requestInput' => RequestInput::class,
             ],
             $sessionService->getParameters(),
         );
 
         self::assertSame(
-            [TrustedProxyMatcher::class],
+            [TrustedProxyMatcher::class, RequestInput::class],
             $serviceConfiguration->getServiceByIdentifier(RequestSchemeResolver::class)?->getParameters(),
         );
         self::assertSame(
@@ -209,9 +211,10 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
             $serviceConfiguration->getServiceByIdentifier(ApplicationStartupHandler::class)?->getParameters(),
         );
         self::assertSame(
-            [DeployedCommitHash::class, ContextService::class],
+            [DeployedCommitHash::class, ContextService::class, RequestInput::class],
             $serviceConfiguration->getServiceByIdentifier(CheckClientVersionStartupAction::class)?->getParameters(),
         );
         self::assertNotNull($serviceConfiguration->getServiceByIdentifier(DeployedCommitHash::class));
+        self::assertNotNull($serviceConfiguration->getServiceByIdentifier(RequestInput::class));
     }
 }

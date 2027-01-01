@@ -11,6 +11,7 @@ use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\DTO\WebAuthnPendingLogin;
 use SmolCms\Exception\InvalidStateException;
 use SmolCms\Service\Core\Clock;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Core\RequestSchemeResolver;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\SessionEntityService;
@@ -54,6 +55,8 @@ class SessionService
 
     private Clock $clock;
 
+    private RequestInput $requestInput;
+
     /**
      * @param bool|null $cookieSecure Force the session cookie's Secure flag. Null uses the
      *                                SESSION_COOKIE_SECURE configuration or derives it from
@@ -67,9 +70,12 @@ class SessionService
         private ?SessionSecurityService $securityService = null,
         ?Clock $clock = null,
         private ?SessionHandler $sessionHandler = null,
+        ?RequestInput $requestInput = null,
     )
     {
-        $this->schemeResolver = $schemeResolver ?? new RequestSchemeResolver();
+        $this->requestInput = $requestInput ?? new RequestInput();
+        $this->schemeResolver = $schemeResolver
+            ?? new RequestSchemeResolver(requestInput: $this->requestInput);
         $this->securityService ??= $sessionEntityService === null
             ? null
             : new SessionSecurityService($sessionEntityService);
@@ -107,8 +113,12 @@ class SessionService
         if ($this->isSessionActive()) {
             throw new InvalidStateException('Session already started.');
         }
-        if (!isset($_COOKIE[self::SESSION_NAME])) {
+        $sessionId = $this->requestInput->getCookie(self::SESSION_NAME);
+        if (!is_string($sessionId) || $sessionId === '') {
             return;
+        }
+        if (session_id() !== $sessionId) {
+            session_id($sessionId);
         }
         if (session_start($this->getSessionOptions())) {
             if ($this->isAbsoluteLifetimeExceeded()) {
@@ -126,7 +136,7 @@ class SessionService
 
     public function discardStaleSessionCookie(): void
     {
-        unset($_COOKIE[self::SESSION_NAME]);
+        $this->requestInput->removeCookie(self::SESSION_NAME);
         if ($this->headersSent()) {
             return;
         }
@@ -165,7 +175,7 @@ class SessionService
             return;
         }
 
-        session_start($this->getSessionOptions());
+        $this->startNewSession();
         $this->initializeSecurityContext();
         if (!$forLogin && !$this->isSessionSecurityContextValid(fresh: true)) {
             $this->destroySession();
@@ -195,7 +205,7 @@ class SessionService
         }
 
         if (!$this->isSessionActive()) {
-            session_start($this->getSessionOptions());
+            $this->startNewSession();
             $this->initializeSecurityContext();
             if (!$this->isSessionSecurityContextValid(fresh: $freshSecurityCheck)) {
                 $this->destroySession();
@@ -331,11 +341,8 @@ class SessionService
             $this->destroySession();
         }
         if (!$this->isSessionActive()) {
-            if ($restart) {
-                session_id('');
-            }
             $this->securityService?->clear();
-            session_start($this->getSessionOptions());
+            $this->startNewSession();
             $this->initializeSecurityContext();
             $this->ensureAbsoluteExpiry();
         }
@@ -405,7 +412,7 @@ class SessionService
     {
         $this->securityService?->invalidate();
         $_SESSION = [];
-        unset($_COOKIE[self::SESSION_NAME]);
+        $this->requestInput->removeCookie(self::SESSION_NAME);
         if (!$this->isSessionActive()) {
             return;
         }
@@ -737,10 +744,7 @@ class SessionService
         if ($this->isSessionActive()) {
             return;
         }
-        if ($restart) {
-            session_id('');
-        }
-        session_start($this->getSessionOptions());
+        $this->startNewSession();
         $this->initializeSecurityContext();
         $this->ensureAbsoluteExpiry();
     }
@@ -951,6 +955,17 @@ class SessionService
     private function isSessionActive(): bool
     {
         return session_status() === PHP_SESSION_ACTIVE;
+    }
+
+    /**
+     * Starts a new PHP session without letting session_start() fall back to the
+     * cookie superglobal. Incoming request cookies are read only from the
+     * shared request input snapshot, and only by resumeSession().
+     */
+    private function startNewSession(): void
+    {
+        session_id('');
+        session_start($this->getSessionOptions());
     }
 
     private function ensureAbsoluteExpiry(): void

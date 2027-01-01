@@ -20,6 +20,7 @@ use SmolCms\Service\Core\DeployedCommitHash;
 use SmolCms\Service\Core\ExceptionResponseService;
 use SmolCms\Service\Core\HandlerMetadata;
 use SmolCms\Service\Core\LoggingService;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Core\Router;
 use SmolCms\Service\Core\ServiceBuilder;
 use SmolCms\Service\Core\Startup\CheckClientVersionStartupAction;
@@ -176,7 +177,7 @@ class ApplicationCoreStartupFailureTest extends SimpleTestCase
             new CheckClientVersionStartupAction(
                 new DeployedCommitHash('abc1234'),
                 $context,
-                ['HTTP_X_SMOLCMS_COMMIT_HASH' => $rawHeader],
+                new RequestInput(server: ['HTTP_X_SMOLCMS_COMMIT_HASH' => $rawHeader]),
             ),
         );
 
@@ -205,7 +206,7 @@ class ApplicationCoreStartupFailureTest extends SimpleTestCase
             new CheckClientVersionStartupAction(
                 new DeployedCommitHash('abc1234'),
                 $context,
-                [],
+                new RequestInput(server: []),
             ),
         );
 

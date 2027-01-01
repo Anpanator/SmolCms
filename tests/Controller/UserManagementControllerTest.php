@@ -18,6 +18,7 @@ use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Clock;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\AuditLogQueryService;
@@ -68,6 +69,9 @@ class UserManagementControllerTest extends FunctionalTestCase
     #[Autowire]
     private Clock $clock;
 
+    #[Autowire]
+    private RequestInput $requestInput;
+
     private ControllableClock $controllableClock;
 
     public static function setUpBeforeClass(): void
@@ -96,7 +100,6 @@ class UserManagementControllerTest extends FunctionalTestCase
             session_destroy();
         }
         session_id('');
-        $_COOKIE = [];
         $_SESSION = [];
         parent::tearDown();
     }
@@ -1127,7 +1130,7 @@ class UserManagementControllerTest extends FunctionalTestCase
 
         $this->closeSession();
         session_id($pendingSessionId);
-        $_COOKIE[SessionService::SESSION_NAME] = $pendingSessionId;
+        $this->requestInput->setCookie(SessionService::SESSION_NAME, $pendingSessionId);
         $this->sessionService->resumeSession();
         $pending = $this->sessionService->getPendingWebAuthnLogin();
         self::assertNotNull($pending);
@@ -1135,7 +1138,7 @@ class UserManagementControllerTest extends FunctionalTestCase
 
         $this->closeSession();
         session_id($targetSessionId);
-        $_COOKIE[SessionService::SESSION_NAME] = $targetSessionId;
+        $this->requestInput->setCookie(SessionService::SESSION_NAME, $targetSessionId);
         $this->sessionService->resumeSession();
         $sessionResponse = $this->simulateRequest(new Request(
             url: new Url(protocol: 'https', host: 'localhost', path: '/api/session'),
@@ -1232,7 +1235,7 @@ class UserManagementControllerTest extends FunctionalTestCase
             session_destroy();
         }
         session_id('');
-        $_COOKIE = [];
+        $this->requestInput->setCookies([]);
         $_SESSION = [];
     }
 
@@ -1242,7 +1245,7 @@ class UserManagementControllerTest extends FunctionalTestCase
             session_write_close();
         }
         session_id('');
-        $_COOKIE = [];
+        $this->requestInput->setCookies([]);
         $_SESSION = [];
     }
 

@@ -13,6 +13,7 @@ use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Exception\BadRequestException;
 use SmolCms\Exception\PayloadTooLargeException;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Factory\RequestFactory;
 use SmolCms\Service\Factory\UrlFactory;
@@ -27,13 +28,7 @@ class RequestFactoryTest extends SimpleTestCase
 private UrlFactory|MockObject $urlFactory;
 
 private RequestFactory $requestFactory;
-private array $originalServer;
-private array $originalGet;
-private array $originalPost;
-private array $originalFiles;
-
-/** @var array<string, mixed> */
-private array $originalCookie;
+private RequestInput $requestInput;
 
 /** @var array<string, mixed> */
 private array $headers = [];
@@ -41,25 +36,11 @@ private array $headers = [];
 protected function setUp(): void
 {
     parent::setUp();
-    $this->originalServer = $_SERVER;
-    $this->originalGet = $_GET;
-    $this->originalPost = $_POST;
-    $this->originalFiles = $_FILES;
-    $this->originalCookie = $_COOKIE;
     $this->headers = [];
-    $this->requestFactory = new RequestFactory($this->urlFactory);
+    $this->requestInput = new RequestInput(server: [], cookies: []);
+    $this->requestFactory = new RequestFactory($this->urlFactory, requestInput: $this->requestInput);
     $this->requestFactory->setAllowedHosts(['example.com']);
     $this->requestFactory->setHeaderReader(fn(): array => $this->headers);
-}
-
-protected function tearDown(): void
-{
-    $_SERVER = $this->originalServer;
-    $_GET = $this->originalGet;
-    $_POST = $this->originalPost;
-    $_FILES = $this->originalFiles;
-    $_COOKIE = $this->originalCookie;
-    parent::tearDown();
 }
 
     public function testBuildRequestFromGlobals_usesHttpWhenHttpsIsAbsent(): void
@@ -95,8 +76,10 @@ protected function tearDown(): void
     public function testBuildRequestFromGlobals_usesForwardedProtoWhenTlsTerminatesAtATrustedProxy(): void
     {
         $this->requestFactory->setTrustedProxies(['10.0.0.1']);
-        $this->setRequestGlobals(clientAddress: '10.0.0.1');
-        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
+        $this->setRequestGlobals(
+            clientAddress: '10.0.0.1',
+            extraServer: ['HTTP_X_FORWARDED_PROTO' => 'https'],
+        );
         $url = $this->expectUrl('https://example.com/resource?from=uri');
 
         $request = $this->requestFactory->buildRequestFromGlobals();
@@ -107,8 +90,10 @@ protected function tearDown(): void
     public function testBuildRequestFromGlobals_usesTheRightmostForwardedProtoValue(): void
     {
         $this->requestFactory->setTrustedProxies(['10.0.0.1']);
-        $this->setRequestGlobals(clientAddress: '10.0.0.1');
-        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'http, https';
+        $this->setRequestGlobals(
+            clientAddress: '10.0.0.1',
+            extraServer: ['HTTP_X_FORWARDED_PROTO' => 'http, https'],
+        );
         $url = $this->expectUrl('https://example.com/resource?from=uri');
 
         $request = $this->requestFactory->buildRequestFromGlobals();
@@ -118,8 +103,10 @@ protected function tearDown(): void
 
     public function testBuildRequestFromGlobals_ignoresForwardedProtoFromAnUntrustedPeer(): void
     {
-        $this->setRequestGlobals(clientAddress: '198.51.100.10');
-        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
+        $this->setRequestGlobals(
+            clientAddress: '198.51.100.10',
+            extraServer: ['HTTP_X_FORWARDED_PROTO' => 'https'],
+        );
         $url = $this->expectUrl('http://example.com/resource?from=uri');
 
         $request = $this->requestFactory->buildRequestFromGlobals();
@@ -130,8 +117,10 @@ protected function tearDown(): void
     public function testBuildRequestFromGlobals_ignoresTheClientControlledLeftmostForwardedProto(): void
     {
         $this->requestFactory->setTrustedProxies(['10.0.0.1']);
-        $this->setRequestGlobals(clientAddress: '10.0.0.1');
-        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https, http';
+        $this->setRequestGlobals(
+            clientAddress: '10.0.0.1',
+            extraServer: ['HTTP_X_FORWARDED_PROTO' => 'https, http'],
+        );
         $url = $this->expectUrl('http://example.com/resource?from=uri');
 
         $request = $this->requestFactory->buildRequestFromGlobals();
@@ -142,8 +131,11 @@ protected function tearDown(): void
     public function testBuildRequestFromGlobals_fallsBackToTheConnectionSchemeForMalformedForwardedProto(): void
     {
         $this->requestFactory->setTrustedProxies(['10.0.0.1']);
-        $this->setRequestGlobals(https: 'on', clientAddress: '10.0.0.1');
-        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'ftp';
+        $this->setRequestGlobals(
+            https: 'on',
+            clientAddress: '10.0.0.1',
+            extraServer: ['HTTP_X_FORWARDED_PROTO' => 'ftp'],
+        );
         $url = $this->expectUrl('https://example.com/resource?from=uri');
 
         $request = $this->requestFactory->buildRequestFromGlobals();
@@ -153,8 +145,7 @@ protected function tearDown(): void
 
     public function testBuildRequestFromGlobals_usesHttpsWhenTheServerPortIs443(): void
     {
-        $this->setRequestGlobals();
-        $_SERVER['SERVER_PORT'] = '443';
+        $this->setRequestGlobals(extraServer: ['SERVER_PORT' => '443']);
         $url = $this->expectUrl('https://example.com/resource?from=uri');
 
         $request = $this->requestFactory->buildRequestFromGlobals();
@@ -164,8 +155,7 @@ protected function tearDown(): void
 
     public function testBuildRequestFromGlobals_keepsDefaultPortsImplicitWhenHostOmitsThem(): void
     {
-        $this->setRequestGlobals();
-        $_SERVER['SERVER_PORT'] = '8080';
+        $this->setRequestGlobals(extraServer: ['SERVER_PORT' => '8080']);
         $url = $this->expectUrl('http://example.com/resource?from=uri');
 
         $request = $this->requestFactory->buildRequestFromGlobals();
@@ -192,8 +182,7 @@ protected function tearDown(): void
     public function testBuildRequestFromGlobals_acceptsBareHostForAnyPort(): void
     {
         $this->requestFactory->setAllowedHosts(['example.com']);
-        $this->setRequestGlobals();
-        $_SERVER['HTTP_HOST'] = 'example.com:8443';
+        $this->setRequestGlobals(host: 'example.com:8443');
         $url = $this->expectUrl('http://example.com:8443/resource?from=uri');
 
         $request = $this->requestFactory->buildRequestFromGlobals();
@@ -204,8 +193,7 @@ protected function tearDown(): void
     public function testBuildRequestFromGlobals_acceptsAllowedHostWithMatchingPort(): void
     {
         $this->requestFactory->setAllowedHosts(['example.com:8443']);
-        $this->setRequestGlobals();
-        $_SERVER['HTTP_HOST'] = 'example.com:8443';
+        $this->setRequestGlobals(host: 'example.com:8443');
         $url = $this->expectUrl('http://example.com:8443/resource?from=uri');
 
         $request = $this->requestFactory->buildRequestFromGlobals();
@@ -216,8 +204,7 @@ protected function tearDown(): void
     public function testBuildRequestFromGlobals_rejectsAllowedHostWithAnotherPort(): void
     {
         $this->requestFactory->setAllowedHosts(['example.com:8443']);
-        $this->setRequestGlobals();
-        $_SERVER['HTTP_HOST'] = 'example.com:8080';
+        $this->setRequestGlobals(host: 'example.com:8080');
         $this->urlFactory->expects(self::never())->method('createUrlFromUrlString')->seal();
 
         $this->expectException(BadRequestException::class);
@@ -240,8 +227,7 @@ protected function tearDown(): void
     public function testBuildRequestFromGlobals_rejectsMalformedHostHeader(): void
     {
         $this->requestFactory->setAllowedHosts(['example.com']);
-        $this->setRequestGlobals();
-        $_SERVER['HTTP_HOST'] = 'evil.example@example.com';
+        $this->setRequestGlobals(host: 'evil.example@example.com');
         $this->urlFactory->expects(self::never())->method('createUrlFromUrlString')->seal();
 
         $this->expectException(BadRequestException::class);
@@ -261,10 +247,9 @@ protected function tearDown(): void
 
     public function testBuildRequestFromGlobals_acceptsTheDefaultLoopbackHosts(): void
     {
-        $requestFactory = new RequestFactory($this->urlFactory);
+        $requestFactory = new RequestFactory($this->urlFactory, requestInput: $this->requestInput);
         $requestFactory->setHeaderReader(fn(): array => $this->headers);
-        $this->setRequestGlobals();
-        $_SERVER['HTTP_HOST'] = 'localhost:8080';
+        $this->setRequestGlobals(host: 'localhost:8080');
         $url = new Url(
             protocol: 'https',
             host: 'localhost',
@@ -285,10 +270,9 @@ protected function tearDown(): void
 
     public function testBuildRequestFromGlobals_rejectsAnArbitraryHostWithTheDefaultAllowlist(): void
     {
-        $requestFactory = new RequestFactory($this->urlFactory);
+        $requestFactory = new RequestFactory($this->urlFactory, requestInput: $this->requestInput);
         $requestFactory->setHeaderReader(fn(): array => $this->headers);
-        $this->setRequestGlobals();
-        $_SERVER['HTTP_HOST'] = 'attacker.example';
+        $this->setRequestGlobals(host: 'attacker.example');
         $this->urlFactory->expects(self::never())->method('createUrlFromUrlString')->seal();
 
         $this->expectException(BadRequestException::class);
@@ -302,11 +286,10 @@ protected function tearDown(): void
         $this->urlFactory->expects(self::never())->method('createUrlFromUrlString')->seal();
         $requestFactory = new RequestFactory(
             new UrlFactory(new Validator(new TestServiceResolver())),
+            requestInput: $this->requestInput,
         );
         $requestFactory->setHeaderReader(fn(): array => $this->headers);
-        $this->setRequestGlobals();
-        $_SERVER['HTTP_HOST'] = '[::1]:8080';
-        $_SERVER['REQUEST_URI'] = '/healthz';
+        $this->setRequestGlobals(host: '[::1]:8080', uri: '/healthz');
 
         $request = $requestFactory->buildRequestFromGlobals();
 
@@ -345,8 +328,7 @@ protected function tearDown(): void
         string $hostHeader,
         string $expectedMessage,
     ): void {
-        $this->setRequestGlobals();
-        $_SERVER['HTTP_HOST'] = $hostHeader;
+        $this->setRequestGlobals(host: $hostHeader);
         $this->urlFactory->expects(self::never())->method('createUrlFromUrlString')->seal();
 
         $this->expectException(BadRequestException::class);
@@ -464,8 +446,11 @@ protected function tearDown(): void
     public function testBuildRequestFromGlobals_readsForwardedAddressFromTheServerVariableWhenHeadersOmitIt(): void
     {
         $this->requestFactory->setTrustedProxies(['10.0.0.1']);
-        $this->setRequestGlobals(headers: [], clientAddress: '10.0.0.1');
-        $_SERVER['HTTP_X_FORWARDED_FOR'] = '203.0.113.9';
+        $this->setRequestGlobals(
+            headers: [],
+            clientAddress: '10.0.0.1',
+            extraServer: ['HTTP_X_FORWARDED_FOR' => '203.0.113.9'],
+        );
         $this->expectUrl('http://example.com/resource?from=uri');
 
         $request = $this->requestFactory->buildRequestFromGlobals();
@@ -475,7 +460,10 @@ protected function tearDown(): void
 
     public function testBuildRequestFromGlobals_mapsAuthorizationWithoutInventingCookieHeader(): void
     {
-        $_COOKIE[SessionService::SESSION_NAME] = 'cookie-that-must-not-become-a-header';
+        $this->requestInput->setCookie(
+            SessionService::SESSION_NAME,
+            'cookie-that-must-not-become-a-header',
+        );
         $headers = [HttpHeader::AUTHORIZATION->value => 'Bearer ' . str_repeat('a', 64)];
         $this->setRequestGlobals(method: 'POST', headers: $headers);
         $this->expectUrl('http://example.com/resource?from=uri');
@@ -523,19 +511,18 @@ protected function tearDown(): void
         self::assertSame(HttpMethod::HEAD, $request->method);
     }
 
-    public function testBuildRequestFromGlobals_ignoresPostSuperGlobalForJsonContentType(): void
+    public function testBuildRequestFromGlobals_ignoresPostInputForJsonContentType(): void
     {
-        $_POST = ['form' => 'data'];
         $this->setRequestGlobals(
             method: 'POST',
-            postParams: [],
+            postParams: ['form' => 'data'],
             headers: [HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value],
         );
         $this->expectUrl('http://example.com/resource?from=uri');
 
         $request = $this->requestFactory->buildRequestFromGlobals();
 
-        // No JSON body is available, so downstream validation must receive null instead of $_POST
+        // No JSON body is available, so downstream validation must receive null instead of form input
         self::assertNull($request->postParams);
     }
 
@@ -628,8 +615,8 @@ protected function tearDown(): void
             method: 'POST',
             postParams: [],
             headers: [HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value],
+            extraServer: ['CONTENT_LENGTH' => (string)(JSON_REQUEST_MAX_BYTES + 1)],
         );
-        $_SERVER['CONTENT_LENGTH'] = (string)(JSON_REQUEST_MAX_BYTES + 1);
         $this->requestFactory->setBodyReader(
             static function (string $stream, int $maxBytes): string {
                 self::fail('An oversized declared JSON body must be rejected before reading.');
@@ -784,7 +771,6 @@ protected function tearDown(): void
 
     public function testBuildRequestFromGlobals_recordsTextPlainBodyWithoutParsingItAsFormData(): void
     {
-        $_POST = ['name' => 'form-fallback'];
         $this->setRequestGlobals(
             method: 'POST',
             postParams: ['name' => 'form-fallback'],
@@ -839,6 +825,13 @@ protected function tearDown(): void
         self::assertTrue($request->isJsonContentType());
     }
 
+    /**
+     * @param array<string, mixed> $getParams
+     * @param array<string, mixed> $postParams
+     * @param array<string, mixed> $headers
+     * @param array<string, mixed> $files
+     * @param array<string, mixed> $extraServer
+     */
     private function setRequestGlobals(
         ?string $https = null,
         string  $method = 'GET',
@@ -847,22 +840,30 @@ protected function tearDown(): void
         array   $headers = ['X-Test-Header' => 'test-value'],
         array   $files = [],
         ?string $clientAddress = null,
+        string  $host = 'example.com',
+        string  $uri = '/resource?from=uri',
+        array   $extraServer = [],
     ): void
     {
-        $_SERVER = [
-            'HTTP_HOST' => 'example.com',
-            'REQUEST_URI' => '/resource?from=uri',
+        $server = [
+            'HTTP_HOST' => $host,
+            'REQUEST_URI' => $uri,
             'REQUEST_METHOD' => $method,
         ];
         if ($https !== null) {
-            $_SERVER['HTTPS'] = $https;
+            $server['HTTPS'] = $https;
         }
         if ($clientAddress !== null) {
-            $_SERVER['REMOTE_ADDR'] = $clientAddress;
+            $server['REMOTE_ADDR'] = $clientAddress;
         }
-        $_GET = $getParams;
-        $_POST = $postParams;
-        $_FILES = $files;
+        $server = [...$server, ...$extraServer];
+        $this->requestInput->replace(
+            server: $server,
+            cookies: $this->requestInput->getCookies(),
+            queryParameters: $getParams,
+            postParameters: $postParams,
+            files: $files,
+        );
         $this->headers = $headers;
     }
 

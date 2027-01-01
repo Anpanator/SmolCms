@@ -8,6 +8,7 @@ use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Response\Response;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\Factory\RequestFactory;
 use SmolCms\TestUtils\Attributes\Autowire;
@@ -28,35 +29,8 @@ class AuthControllerProxyRateLimitTest extends FunctionalTestCase
     #[Autowire]
     private AuditLogQueryService $auditLogService;
 
-    /** @var array<string, mixed> */
-    private array $originalServer;
-
-    /** @var array<string, mixed> */
-    private array $originalGet;
-
-    /** @var array<string, mixed> */
-    private array $originalPost;
-
-    /** @var array<string, mixed> */
-    private array $originalFiles;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        $this->originalServer = $_SERVER;
-        $this->originalGet = $_GET;
-        $this->originalPost = $_POST;
-        $this->originalFiles = $_FILES;
-    }
-
-    protected function tearDown(): void
-    {
-        $_SERVER = $this->originalServer;
-        $_GET = $this->originalGet;
-        $_POST = $this->originalPost;
-        $_FILES = $this->originalFiles;
-        parent::tearDown();
-    }
+    #[Autowire]
+    private RequestInput $requestInput;
 
     public function testTrustedProxyRateLimitsPerForwardedClientAddress(): void
     {
@@ -198,22 +172,18 @@ class AuthControllerProxyRateLimitTest extends FunctionalTestCase
         $headers = $forwardedFor === null ? [] : ['X-Forwarded-For' => $forwardedFor];
         $this->requestFactory->setHeaderReader(static fn(): array => $headers);
 
-        $_SERVER['HTTP_HOST'] = 'localhost';
-        $_SERVER['REQUEST_URI'] = '/login';
-        $_SERVER['REQUEST_METHOD'] = 'POST';
-        $_SERVER['REMOTE_ADDR'] = $remoteAddress;
-        unset(
-            $_SERVER['HTTPS'],
-            $_SERVER['HTTP_X_FORWARDED_PROTO'],
-            $_SERVER['HTTP_X_FORWARDED_FOR'],
-            $_SERVER['SERVER_PORT'],
+        $this->requestInput->replace(
+            server: [
+                'HTTP_HOST' => 'localhost',
+                'REQUEST_URI' => '/login',
+                'REQUEST_METHOD' => 'POST',
+                'REMOTE_ADDR' => $remoteAddress,
+            ],
+            postParameters: [
+                'loginName' => $loginName,
+                'password' => 'incorrect-password-456',
+            ],
         );
-        $_GET = [];
-        $_FILES = [];
-        $_POST = [
-            'loginName' => $loginName,
-            'password' => 'incorrect-password-456',
-        ];
 
         $request = $this->requestFactory->buildRequestFromGlobals();
 

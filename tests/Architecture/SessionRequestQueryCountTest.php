@@ -16,6 +16,7 @@ use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Clock;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\Startup\ResumeSessionStartupAction;
 use SmolCms\Service\DB\ApiKeyService;
@@ -49,10 +50,10 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
     #[Autowire]
     private Clock $clock;
 
-    private ControllableClock $controllableClock;
+    #[Autowire]
+    private RequestInput $requestInput;
 
-    /** @var array<string, mixed> */
-    private array $originalCookie;
+    private ControllableClock $controllableClock;
 
     private string|false $originalGcProbability;
 
@@ -80,13 +81,11 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
         self::assertInstanceOf(ControllableClock::class, $this->clock);
         $this->controllableClock = $this->clock;
         $this->controllableClock->setNow(new DateTime());
-        $this->originalCookie = $_COOKIE;
         $this->originalGcProbability = ini_get('session.gc_probability');
         $this->originalGcDivisor = ini_get('session.gc_divisor');
         // Exact query counts must not depend on PHP's probabilistic GC. Tests
         // that exercise GC force it explicitly.
         ini_set('session.gc_probability', '0');
-        $_COOKIE = [];
     }
 
     protected function tearDown(): void
@@ -101,7 +100,6 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
         if ($this->originalGcDivisor !== false) {
             ini_set('session.gc_divisor', $this->originalGcDivisor);
         }
-        $_COOKIE = $this->originalCookie;
         parent::tearDown();
     }
 
@@ -125,7 +123,7 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
         self::assertSame(1, $this->countAuthorizationUserSelects(), $this->formatQueries());
         self::assertSame(1, $this->countLogoutGenerationSelects(), $this->formatQueries());
         self::assertSame(0, $this->countSessionWrites(), $this->formatQueries());
-        self::assertSame($sessionId, $_COOKIE[SessionService::SESSION_NAME] ?? null);
+        self::assertSame($sessionId, $this->requestInput->getCookie(SessionService::SESSION_NAME));
     }
 
     public function testDarkThemeSessionDeliveryAddsNoUserQueryOrSessionWrite(): void
@@ -295,13 +293,13 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
 
     public function testMissingSessionIsRejectedWithOneLookupAndNoUserLookup(): void
     {
-        $_COOKIE[SessionService::SESSION_NAME] = 'query-count-missing';
+        $this->requestInput->setCookie(SessionService::SESSION_NAME, 'query-count-missing');
         $this->queryCountingPdo()->resetQueries();
 
         $this->resumeSessionStartupAction->runAction();
 
         self::assertSame(PHP_SESSION_NONE, session_status());
-        self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);
+        self::assertFalse($this->requestInput->hasCookie(SessionService::SESSION_NAME));
         self::assertSame(1, $this->countSessionSelects(), $this->formatQueries());
         self::assertSame(0, $this->countAuthorizationUserSelects(), $this->formatQueries());
         self::assertSame(0, $this->countSessionWrites(), $this->formatQueries());
@@ -393,7 +391,7 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
         self::assertNotSame('', $sessionId);
         self::assertTrue(session_write_close());
         $_SESSION = [];
-        $_COOKIE[SessionService::SESSION_NAME] = $sessionId;
+        $this->requestInput->setCookie(SessionService::SESSION_NAME, $sessionId);
 
         return $sessionId;
     }

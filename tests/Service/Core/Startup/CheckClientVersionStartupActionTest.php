@@ -7,6 +7,7 @@ namespace SmolCms\Test\Service\Core\Startup;
 use PHPUnit\Framework\Attributes\DataProvider;
 use SmolCms\Exception\ClientVersionMismatchException;
 use SmolCms\Service\Core\DeployedCommitHash;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Core\Startup\CheckClientVersionStartupAction;
 use SmolCms\TestUtils\SimpleTestCase;
 use SmolCms\TestUtils\TestServices\TestContextService;
@@ -86,23 +87,6 @@ class CheckClientVersionStartupActionTest extends SimpleTestCase
         self::assertTrue(true);
     }
 
-    public function testRunActionReadsServerArrayWhenNoSeamIsProvided(): void
-    {
-        $originalServer = $_SERVER;
-        $_SERVER[CheckClientVersionStartupAction::SERVER_VARIABLE] = self::DEPLOYED_HASH;
-        try {
-            $action = new CheckClientVersionStartupAction(
-                new DeployedCommitHash(self::DEPLOYED_HASH),
-                $this->createContextService(cliMode: false),
-            );
-            $action->runAction();
-        } finally {
-            $_SERVER = $originalServer;
-        }
-
-        self::assertTrue(true);
-    }
-
     public static function invalidHeaderProvider(): array
     {
         return [
@@ -148,7 +132,7 @@ class CheckClientVersionStartupActionTest extends SimpleTestCase
         return new CheckClientVersionStartupAction(
             $deployedCommitHash,
             $this->createContextService($cliMode),
-            $serverVariables,
+            new RequestInput(server: $serverVariables),
         );
     }
 

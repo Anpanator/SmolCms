@@ -7,6 +7,14 @@ correlation for web requests and runs the startup actions in order. Routed
 handler metadata, controllers, and their dependencies are resolved lazily
 while handling a request.
 
+`RequestInput` snapshots PHP's request server variables, cookies, query
+parameters, form fields, and uploaded files once. Startup actions, session
+handling, scheme resolution, and `RequestFactory` consume that shared
+snapshot, so the client version check, session resume, security headers, and
+request URL agree on the same request input before route handling begins.
+Cookies rejected or destroyed during the request are removed from the snapshot
+instead of mutating PHP's cookie superglobal.
+
 Startup actions run in this deliberate order:
 
 . `RestrictDirectoryAccessStartupAction` applies `open_basedir` before other

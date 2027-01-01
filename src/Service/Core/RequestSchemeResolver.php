@@ -17,8 +17,9 @@ namespace SmolCms\Service\Core;
  * HSTS.
  *
  * RequestFactory, SessionService, and SetSecurityHeadersStartupAction share
- * this resolver (and one container instance), so the request URL, session
- * cookie, and security headers always agree on the scheme.
+ * this resolver and its request input snapshot (and one container instance),
+ * so the request URL, session cookie, and security headers always agree on
+ * the scheme.
  */
 final readonly class RequestSchemeResolver
 {
@@ -26,25 +27,32 @@ final readonly class RequestSchemeResolver
     private const array FORWARDED_SCHEMES = ['http', 'https'];
 
     private TrustedProxyMatcher $trustedProxyMatcher;
+    private RequestInput $requestInput;
 
     /**
      * @param TrustedProxyMatcher|null $trustedProxyMatcher Defaults to the
      *        configured TRUSTED_PROXIES list.
+     * @param RequestInput|null $requestInput Defaults to a new snapshot; the
+     *        container injects the shared instance.
      */
-    public function __construct(?TrustedProxyMatcher $trustedProxyMatcher = null)
-    {
+    public function __construct(
+        ?TrustedProxyMatcher $trustedProxyMatcher = null,
+        ?RequestInput $requestInput = null,
+    ) {
         $this->trustedProxyMatcher = $trustedProxyMatcher ?? new TrustedProxyMatcher(
             defined('TRUSTED_PROXIES') ? constant('TRUSTED_PROXIES') : [],
         );
+        $this->requestInput = $requestInput ?? new RequestInput();
     }
 
     /**
-     * @param array<string, mixed>|null $server Defaults to $_SERVER; tests can
-     *                                          pass an explicit server array.
+     * @param array<string, mixed>|null $server Defaults to the shared request
+     *                                          input snapshot; tests can pass
+     *                                          an explicit server array.
      */
     public function isHttps(?array $server = null): bool
     {
-        $server ??= $_SERVER;
+        $server ??= $this->requestInput->getServer();
 
         $forwardedScheme = $this->forwardedScheme($server);
         if ($forwardedScheme !== null) {
@@ -84,7 +92,8 @@ final readonly class RequestSchemeResolver
     }
 
     /**
-     * @param array<string, mixed>|null $server Defaults to $_SERVER.
+     * @param array<string, mixed>|null $server Defaults to the shared request
+     *                                          input snapshot.
      */
     public function getScheme(?array $server = null): string
     {

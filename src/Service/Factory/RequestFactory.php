@@ -14,6 +14,7 @@ use SmolCms\Exception\BadRequestException;
 use SmolCms\Exception\PayloadTooLargeException;
 use SmolCms\Service\Core\AllowedHosts;
 use SmolCms\Service\Core\ClientAddressResolver;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Core\RequestSchemeResolver;
 use SmolCms\Service\Core\TrustedProxyMatcher;
 use ValueError;
@@ -34,23 +35,28 @@ class RequestFactory
 
     private ClientAddressResolver $clientAddressResolver;
 
+    private RequestInput $requestInput;
+
 
     /**
      * RequestFactory constructor. The container injects the shared scheme
-     * resolver, trusted-proxy matcher, and parsed host allowlist; direct
-     * constructions fall back to the configured constants.
+     * resolver, trusted-proxy matcher, request input snapshot, and parsed host
+     * allowlist; direct constructions fall back to the configured constants.
      */
     public function __construct(
         private UrlFactory $urlFactory,
         ?RequestSchemeResolver $schemeResolver = null,
         ?AllowedHosts $allowedHosts = null,
         ?TrustedProxyMatcher $trustedProxyMatcher = null,
+        ?RequestInput $requestInput = null,
     )
     {
+        $this->requestInput = $requestInput ?? new RequestInput();
         $trustedProxyMatcher ??= new TrustedProxyMatcher(
             defined('TRUSTED_PROXIES') ? constant('TRUSTED_PROXIES') : [],
         );
-        $this->schemeResolver = $schemeResolver ?? new RequestSchemeResolver($trustedProxyMatcher);
+        $this->schemeResolver = $schemeResolver
+            ?? new RequestSchemeResolver($trustedProxyMatcher, $this->requestInput);
         $this->clientAddressResolver = new ClientAddressResolver($trustedProxyMatcher);
         // php://input is a request stream, not a filesystem path, so the file
         // access whitelist does not apply here.
@@ -111,16 +117,17 @@ class RequestFactory
     {
         $trustedProxyMatcher = new TrustedProxyMatcher($trustedProxies);
         $this->clientAddressResolver = new ClientAddressResolver($trustedProxyMatcher);
-        $this->schemeResolver = new RequestSchemeResolver($trustedProxyMatcher);
+        $this->schemeResolver = new RequestSchemeResolver($trustedProxyMatcher, $this->requestInput);
     }
 
     public function buildRequestFromGlobals(): Request
     {
-        $scheme = $this->schemeResolver->getScheme();
+        $server = $this->requestInput->getServer();
+        $scheme = $this->schemeResolver->getScheme($server);
         $isHttps = $scheme === 'https';
-        $host = $_SERVER['HTTP_HOST'] ?? '';
+        $host = $server['HTTP_HOST'] ?? '';
         $this->validateHostHeader($host, $isHttps);
-        $urlString = $this->getRequestUrl($host, $_SERVER['REQUEST_URI'] ?? '', $scheme);
+        $urlString = $this->getRequestUrl($host, $server['REQUEST_URI'] ?? '', $scheme);
         $url = $this->urlFactory->createUrlFromUrlString($urlString);
         $headers = ($this->headerReader)() ?: null;
         $contentType = Request::findHeader($headers ?? [], HttpHeader::CONTENT_TYPE->value);
@@ -128,23 +135,23 @@ class RequestFactory
         $rawBody = null;
         $postParams = $isJsonContentType
             ? $this->decodeJsonBody($headers, $rawBody)
-            : ($_POST ?: null);
-        $files = $_FILES ?: null;
-        $remoteAddress = isset($_SERVER['REMOTE_ADDR']) && is_string($_SERVER['REMOTE_ADDR'])
-            ? $_SERVER['REMOTE_ADDR']
+            : ($this->requestInput->getPostParameters() ?: null);
+        $files = $this->requestInput->getFiles() ?: null;
+        $remoteAddress = isset($server['REMOTE_ADDR']) && is_string($server['REMOTE_ADDR'])
+            ? $server['REMOTE_ADDR']
             : null;
         $forwardedFor = Request::findHeader($headers ?? [], 'X-Forwarded-For');
-        if ($forwardedFor === null && isset($_SERVER['HTTP_X_FORWARDED_FOR'])
-            && is_string($_SERVER['HTTP_X_FORWARDED_FOR'])) {
-            $forwardedFor = $_SERVER['HTTP_X_FORWARDED_FOR'];
+        if ($forwardedFor === null && isset($server['HTTP_X_FORWARDED_FOR'])
+            && is_string($server['HTTP_X_FORWARDED_FOR'])) {
+            $forwardedFor = $server['HTTP_X_FORWARDED_FOR'];
         }
         $clientAddress = $this->clientAddressResolver->resolve($remoteAddress, $forwardedFor);
         return new Request(
             url: $url,
-            method: $this->resolveMethod($_SERVER['REQUEST_METHOD'] ?? 'GET'),
+            method: $this->resolveMethod($server['REQUEST_METHOD'] ?? 'GET'),
             headers: $headers ?? [],
             postParams: $postParams,
-            getParams: $_GET ?: null,
+            getParams: $this->requestInput->getQueryParameters() ?: null,
             files: $files,
             contentType: $contentType,
             bodyPresent: $this->hasRequestBody($headers, $postParams, $files)
@@ -261,9 +268,10 @@ class RequestFactory
      */
     private function getContentLength(?array $headers): ?int
     {
+        $server = $this->requestInput->getServer();
         $candidates = [
             Request::findHeader($headers ?? [], HttpHeader::CONTENT_LENGTH->value),
-            isset($_SERVER['CONTENT_LENGTH']) ? (string)$_SERVER['CONTENT_LENGTH'] : null,
+            isset($server['CONTENT_LENGTH']) ? (string)$server['CONTENT_LENGTH'] : null,
         ];
         $contentLength = null;
         foreach ($candidates as $candidate) {

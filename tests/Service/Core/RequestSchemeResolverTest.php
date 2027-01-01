@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Core;
 
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Core\RequestSchemeResolver;
 use SmolCms\Service\Core\TrustedProxyMatcher;
 use SmolCms\TestUtils\SimpleTestCase;
@@ -15,7 +16,7 @@ class RequestSchemeResolverTest extends SimpleTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->resolver = new RequestSchemeResolver();
+        $this->resolver = new RequestSchemeResolver(requestInput: new RequestInput(server: []));
     }
 
     public function testHttpsServerVariableEnablesHttps(): void
@@ -154,25 +155,22 @@ class RequestSchemeResolverTest extends SimpleTestCase
         self::assertFalse($this->resolver->isHttps(['SERVER_PORT' => 8080]));
     }
 
-    public function testDefaultServerArrayIsUsedAndMissingRemoteAddressIsNeverTrusted(): void
+    public function testInjectedRequestInputServerSnapshotIsUsedAndMissingRemoteAddressIsNeverTrusted(): void
     {
-        $originalServer = $_SERVER;
-        try {
-            $_SERVER = [
-                'HTTPS' => 'on',
-                'HTTP_X_FORWARDED_PROTO' => 'http',
-            ];
-            self::assertTrue($this->resolver->isHttps());
-            self::assertSame('https', $this->resolver->getScheme());
+        $httpsResolver = new RequestSchemeResolver(requestInput: new RequestInput(server: [
+            'HTTPS' => 'on',
+            'HTTP_X_FORWARDED_PROTO' => 'http',
+        ]));
+        self::assertTrue($httpsResolver->isHttps());
+        self::assertSame('https', $httpsResolver->getScheme());
 
-            $_SERVER = ['HTTP_X_FORWARDED_PROTO' => 'https'];
-            self::assertFalse(
-                $this->resolver->isHttps(),
-                'a forwarded scheme without REMOTE_ADDR must not be trusted',
-            );
-        } finally {
-            $_SERVER = $originalServer;
-        }
+        $forwardedResolver = new RequestSchemeResolver(requestInput: new RequestInput(server: [
+            'HTTP_X_FORWARDED_PROTO' => 'https',
+        ]));
+        self::assertFalse(
+            $forwardedResolver->isHttps(),
+            'a forwarded scheme without REMOTE_ADDR must not be trusted',
+        );
     }
 
     public function testDefaultsToHttpWithoutSchemeHints(): void
@@ -186,6 +184,9 @@ class RequestSchemeResolverTest extends SimpleTestCase
      */
     private function trusting(array $trustedProxies): RequestSchemeResolver
     {
-        return new RequestSchemeResolver(new TrustedProxyMatcher($trustedProxies));
+        return new RequestSchemeResolver(
+            new TrustedProxyMatcher($trustedProxies),
+            new RequestInput(server: []),
+        );
     }
 }

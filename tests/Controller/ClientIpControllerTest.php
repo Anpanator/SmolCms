@@ -12,6 +12,7 @@ use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\RouteEnum;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Factory\RequestFactory;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -21,33 +22,11 @@ class ClientIpControllerTest extends FunctionalTestCase
     #[Autowire]
     private RequestFactory $requestFactory;
 
-    /** @var array<string, mixed> */
-    private array $originalServer;
-
-    /** @var array<string, mixed> */
-    private array $originalGet;
-
-    /** @var array<string, mixed> */
-    private array $originalPost;
-
-    /** @var array<string, mixed> */
-    private array $originalFiles;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        $this->originalServer = $_SERVER;
-        $this->originalGet = $_GET;
-        $this->originalPost = $_POST;
-        $this->originalFiles = $_FILES;
-    }
+    #[Autowire]
+    private RequestInput $requestInput;
 
     protected function tearDown(): void
     {
-        $_SERVER = $this->originalServer;
-        $_GET = $this->originalGet;
-        $_POST = $this->originalPost;
-        $_FILES = $this->originalFiles;
         $this->requestFactory->setTrustedProxies([]);
         $this->requestFactory->setHeaderReader(static fn(): array => []);
         parent::tearDown();
@@ -134,15 +113,14 @@ class ClientIpControllerTest extends FunctionalTestCase
         $headers = ['X-Forwarded-For' => $forwardedFor];
         $this->requestFactory->setHeaderReader(static fn(): array => $headers);
 
-        $_SERVER = [
-            'HTTP_HOST' => 'localhost',
-            'REQUEST_URI' => RouteEnum::CLIENT_IP->path(),
-            'REQUEST_METHOD' => HttpMethod::GET->value,
-            'REMOTE_ADDR' => $remoteAddress,
-        ];
-        $_GET = [];
-        $_POST = [];
-        $_FILES = [];
+        $this->requestInput->replace(
+            server: [
+                'HTTP_HOST' => 'localhost',
+                'REQUEST_URI' => RouteEnum::CLIENT_IP->path(),
+                'REQUEST_METHOD' => HttpMethod::GET->value,
+                'REMOTE_ADDR' => $remoteAddress,
+            ],
+        );
 
         $request = $this->requestFactory->buildRequestFromGlobals();
 

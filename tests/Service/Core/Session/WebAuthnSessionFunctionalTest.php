@@ -10,6 +10,7 @@ use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Core\Session\SessionHandler;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\SessionEntityService;
@@ -32,6 +33,9 @@ class WebAuthnSessionFunctionalTest extends FunctionalTestCase
     #[Autowire]
     private Validator $validator;
 
+    #[Autowire]
+    private RequestInput $requestInput;
+
     public static function tearDownAfterClass(): void
     {
         if (session_status() === PHP_SESSION_ACTIVE) {
@@ -39,7 +43,6 @@ class WebAuthnSessionFunctionalTest extends FunctionalTestCase
             session_destroy();
         }
         session_id('');
-        $_COOKIE = [];
         $_SESSION = [];
         session_set_save_handler(new \SessionHandler());
         parent::tearDownAfterClass();
@@ -52,7 +55,6 @@ class WebAuthnSessionFunctionalTest extends FunctionalTestCase
             session_destroy();
         }
         session_id('');
-        $_COOKIE = [];
         $_SESSION = [];
         parent::tearDown();
     }
@@ -163,7 +165,7 @@ class WebAuthnSessionFunctionalTest extends FunctionalTestCase
         self::assertTrue(session_write_close());
 
         $_SESSION = [];
-        $_COOKIE[SessionService::SESSION_NAME] = $sessionId;
+        $this->requestInput->setCookie(SessionService::SESSION_NAME, $sessionId);
         $this->sessionService->resumeSession();
 
         self::assertSame(PHP_SESSION_ACTIVE, session_status());
@@ -231,6 +233,7 @@ class WebAuthnSessionFunctionalTest extends FunctionalTestCase
         return new SessionService(
             sessionEntityService: $this->sessionEntityService,
             sessionHandler: $handler,
+            requestInput: $this->requestInput,
         );
     }
 

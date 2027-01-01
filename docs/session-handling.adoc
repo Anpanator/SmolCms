@@ -6,6 +6,12 @@ follows `SESSION_COOKIE_SECURE`; `null` derives it from the request scheme,
 using `X-Forwarded-Proto` only from a trusted proxy. A server-side absolute
 30-day lifetime caps every session.
 
+Session cookie input comes from the shared `RequestInput` snapshot. A stale
+session cookie rejected at startup, or a session destroyed during the request,
+is removed from that snapshot so later session checks in the same request do
+not see it. `CorsService` classifies requests by the `Cookie` header only and
+never falls back to PHP's cookie superglobal.
+
 The session identifier rotates on login and when the stored role changes. On
 login the CSRF token rotates with it; on role refresh the token is preserved.
 `GET /api/session` returns the session's `csrfToken` for authenticated users

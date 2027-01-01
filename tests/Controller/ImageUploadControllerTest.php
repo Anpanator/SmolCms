@@ -19,6 +19,7 @@ use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\CorsService;
 use SmolCms\Service\Core\HandlerMetadata;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Core\Session\SessionHandler;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\Startup\ResumeSessionStartupAction;
@@ -78,8 +79,8 @@ class ImageUploadControllerTest extends FunctionalTestCase
     #[Autowire]
     private PDO $pdo;
 
-    /** @var array<string, mixed> */
-    private array $originalCookie;
+    #[Autowire]
+    private RequestInput $requestInput;
 
     public static function setUpBeforeClass(): void
     {
@@ -110,8 +111,6 @@ class ImageUploadControllerTest extends FunctionalTestCase
 
     protected function setUp(): void
     {
-        $this->originalCookie = $_COOKIE;
-        $_COOKIE = [];
         parent::setUp();
         $this->uploadUrl = new Url(protocol: 'https', host: 'localhost', path: '/upload-image');
         ImageTestUtils::cleanImageDirs();
@@ -122,7 +121,6 @@ class ImageUploadControllerTest extends FunctionalTestCase
         $this->sessionService->destroySession();
         parent::tearDown();
         ImageTestUtils::cleanImageDirs();
-        $_COOKIE = $this->originalCookie;
     }
 
     public function testPostAction_RequiresAuthentication(): void
@@ -238,7 +236,7 @@ class ImageUploadControllerTest extends FunctionalTestCase
             |> array_map(static fn($entity) => $entity->getId(), ?);
         $this->sessionService->destroySession();
         self::assertSame(PHP_SESSION_NONE, session_status());
-        self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);
+        self::assertFalse($this->requestInput->hasCookie(SessionService::SESSION_NAME));
         self::assertNull($this->sessionService->getUserData());
         $sentinelSessionId = 'sentinel-' . bin2hex(random_bytes(8));
         $sentinelCreated = new DateTime('2026-01-02 03:04:05');
@@ -282,7 +280,7 @@ class ImageUploadControllerTest extends FunctionalTestCase
         self::assertSame([], $this->capturedSessionCookies(), 'API key authentication must not emit a session cookie.');
         self::assertSame(HttpStatus::CREATED, $response->getStatus());
         self::assertSame(PHP_SESSION_NONE, session_status(), 'API key authentication must not start a PHP session.');
-        self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);
+        self::assertFalse($this->requestInput->hasCookie(SessionService::SESSION_NAME));
         self::assertSame($sessionBefore, $_SESSION, 'API key authentication must not write session data.');
         $sentinelSession = $this->sessionEntityService->findOneBySessionId($sentinelSessionId);
         self::assertNotNull($sentinelSession);
@@ -321,11 +319,15 @@ class ImageUploadControllerTest extends FunctionalTestCase
         $apiKey = $this->apiKeyService->generateForUser($userData->id);
         $this->sessionService->destroySession();
 
-        $_COOKIE[SessionService::SESSION_NAME] = 'stale-session-id';
-        $startupAction = new ResumeSessionStartupAction($this->sessionService, $this->sessionHandler);
+        $this->requestInput->setCookie(SessionService::SESSION_NAME, 'stale-session-id');
+        $startupAction = new ResumeSessionStartupAction(
+            $this->sessionService,
+            $this->sessionHandler,
+            $this->requestInput,
+        );
         $startupAction->runAction();
 
-        self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);
+        self::assertFalse($this->requestInput->hasCookie(SessionService::SESSION_NAME));
         self::assertSame(PHP_SESSION_NONE, session_status());
         $tmpPath = ROOT_DIR . '/tests/TestUtils/TestFiles/image.jpg';
         $request = new Request(
@@ -352,7 +354,7 @@ class ImageUploadControllerTest extends FunctionalTestCase
 
         self::assertSame(HttpStatus::CREATED, $response->getStatus());
         self::assertSame(PHP_SESSION_NONE, session_status());
-        self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);
+        self::assertFalse($this->requestInput->hasCookie(SessionService::SESSION_NAME));
     }
 
     public function testOptionsActionReturnsCorsPreflightHeadersWithoutAuthentication(): void

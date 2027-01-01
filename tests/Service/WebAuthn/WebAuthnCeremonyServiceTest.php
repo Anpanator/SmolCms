@@ -75,7 +75,6 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
             session_destroy();
         }
         session_id('');
-        $_COOKIE = [];
         $_SESSION = [];
         session_set_save_handler(new \SessionHandler());
         parent::tearDownAfterClass();
@@ -88,7 +87,6 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
             session_destroy();
         }
         session_id('');
-        $_COOKIE = [];
         $_SESSION = [];
         parent::tearDown();
     }

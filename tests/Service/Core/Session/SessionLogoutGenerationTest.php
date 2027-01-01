@@ -8,6 +8,7 @@ use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Request\Request;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\DB\UserService;
@@ -25,6 +26,9 @@ class SessionLogoutGenerationTest extends FunctionalTestCase
     #[Autowire]
     private UserService $userService;
 
+    #[Autowire]
+    private RequestInput $requestInput;
+
     public static function tearDownAfterClass(): void
     {
         if (session_status() === PHP_SESSION_ACTIVE) {
@@ -32,7 +36,6 @@ class SessionLogoutGenerationTest extends FunctionalTestCase
             session_destroy();
         }
         session_id('');
-        $_COOKIE = [];
         $_SESSION = [];
         // Do not leak this functional test's database-backed handler into the
         // dependency-free SessionService tests that follow it.
@@ -47,7 +50,6 @@ class SessionLogoutGenerationTest extends FunctionalTestCase
             session_destroy();
         }
         session_id('');
-        $_COOKIE = [];
         $_SESSION = [];
         parent::tearDown();
     }
@@ -63,7 +65,7 @@ class SessionLogoutGenerationTest extends FunctionalTestCase
         self::assertTrue(session_write_close());
 
         session_id($oldSessionId);
-        $_COOKIE[SessionService::SESSION_NAME] = $oldSessionId;
+        $this->requestInput->setCookie(SessionService::SESSION_NAME, $oldSessionId);
         $this->sessionService->resumeSession();
         self::assertSame(PHP_SESSION_ACTIVE, session_status());
         self::assertSame(0, $this->sessionEntityService->getLogoutGeneration($userId));
@@ -105,7 +107,7 @@ class SessionLogoutGenerationTest extends FunctionalTestCase
 
         $_SESSION = [];
         session_id($otherSessionId);
-        $_COOKIE[SessionService::SESSION_NAME] = $otherSessionId;
+        $this->requestInput->setCookie(SessionService::SESSION_NAME, $otherSessionId);
         $this->sessionService->resumeSession();
         $resumed = $this->simulateRequest(new Request(
             url: new Url(protocol: 'https', host: 'localhost', path: '/api/session'),

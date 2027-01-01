@@ -73,7 +73,9 @@ and file-backed SQLite databases live under `~/tmp` through
 `FileSystemTestUtils` (never `/tmp`); temporary files for outside-whitelist
 checks also belong there or in a narrow subdirectory of the run-scoped scratch
 directory. Use `RequestFactory`'s
-`setBodyReader()`/`setHeaderReader()` seams instead of function shims.
+`setBodyReader()`/`setHeaderReader()` seams instead of function shims, and
+supply server variables, cookies, query parameters, post fields, and files
+through `RequestInput` instead of mutating request superglobals.
 
 PHPUnit runs with `executionOrder="defects"` and strict issue handling; tests
 must not depend on order or use `@depends`.

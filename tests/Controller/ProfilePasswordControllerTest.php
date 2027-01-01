@@ -491,7 +491,6 @@ class ProfilePasswordControllerTest extends FunctionalTestCase
             session_destroy();
         }
         session_id('');
-        $_COOKIE = [];
         $_SESSION = [];
     }
 

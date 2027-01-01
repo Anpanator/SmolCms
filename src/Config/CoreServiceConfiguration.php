@@ -14,6 +14,7 @@ use SmolCms\Service\Asset\JavaScriptIntegrityService;
 use SmolCms\Service\Core\AllowedHosts;
 use SmolCms\Service\Core\Authentication\ReauthenticationService;
 use SmolCms\Service\Core\Authentication\WebAuthnLoginService;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Core\RequestSchemeResolver;
 use SmolCms\Service\Core\TrustedProxyMatcher;
 use SmolCms\Service\Core\Action\AuthorizationPreControllerAction;
@@ -144,14 +145,19 @@ class CoreServiceConfiguration
                 identifier: DeployedCommitHash::class,
             ),
             new Service(
+                identifier: RequestInput::class,
+            ),
+            new Service(
                 identifier: CheckClientVersionStartupAction::class,
                 parameters: [
                     DeployedCommitHash::class,
                     ContextService::class,
+                    RequestInput::class,
                 ]
             ),
-            // One trust boundary and one parsed allowlist feed the request URL,
-            // session cookie, and security headers.
+            // One trust boundary, one request input snapshot, and one parsed
+            // allowlist feed the request URL, session cookie, and security
+            // headers.
             new Service(
                 identifier: TrustedProxyMatcher::class,
                 parameters: [
@@ -162,6 +168,7 @@ class CoreServiceConfiguration
                 identifier: RequestSchemeResolver::class,
                 parameters: [
                     TrustedProxyMatcher::class,
+                    RequestInput::class,
                 ]
             ),
             new Service(
@@ -186,6 +193,7 @@ class CoreServiceConfiguration
                     'securityService' => SessionSecurityService::class,
                     'clock' => Clock::class,
                     'sessionHandler' => SessionHandler::class,
+                    'requestInput' => RequestInput::class,
                 ]
             ),
             new Service(

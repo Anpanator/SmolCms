@@ -8,6 +8,7 @@ use DateTime;
 use PHPUnit\Framework\MockObject\Stub;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\DTO\SessionUserData;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Core\RequestSchemeResolver;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\TrustedProxyMatcher;
@@ -28,8 +29,7 @@ class SessionServiceTest extends SimpleTestCase
 
     private SessionService $sessionService;
 
-    /** @var array<string, mixed> */
-    private array $originalCookie;
+    private RequestInput $requestInput;
 
     /** @var array<string, mixed> */
     private array $originalSession;
@@ -37,38 +37,28 @@ class SessionServiceTest extends SimpleTestCase
     /** @var array<string, int|string|bool> */
     private array $originalCookieParams;
 
-    /** @var array<string, mixed> */
-    private array $originalServer;
-
     protected function setUp(): void
     {
         parent::setUp();
 
-        $this->originalCookie = $_COOKIE;
         $this->originalSession = $_SESSION ?? [];
         $this->originalCookieParams = session_get_cookie_params();
-        $this->originalServer = $_SERVER;
         $this->closeActiveSession();
-        $_COOKIE = [];
         $_SESSION = [];
-        unset(
-            $_SERVER['HTTPS'],
-            $_SERVER['HTTP_X_FORWARDED_PROTO'],
-            $_SERVER['REMOTE_ADDR'],
-            $_SERVER['SERVER_PORT'],
-        );
 
         $this->clock = new ControllableClock();
-        $this->sessionService = new SessionService(clock: $this->clock);
+        $this->requestInput = new RequestInput(server: [], cookies: []);
+        $this->sessionService = new SessionService(
+            clock: $this->clock,
+            requestInput: $this->requestInput,
+        );
     }
 
     protected function tearDown(): void
     {
         $this->closeActiveSession();
         session_set_cookie_params($this->originalCookieParams);
-        $_COOKIE = $this->originalCookie;
         $_SESSION = $this->originalSession;
-        $_SERVER = $this->originalServer;
 
         parent::tearDown();
     }
@@ -89,7 +79,7 @@ class SessionServiceTest extends SimpleTestCase
         self::assertTrue(session_write_close());
 
         $_SESSION = [];
-        $_COOKIE['session'] = $sessionId;
+        $this->requestInput->setCookie(SessionService::SESSION_NAME, $sessionId);
 
         $this->sessionService->resumeSession();
 
@@ -113,7 +103,7 @@ class SessionServiceTest extends SimpleTestCase
         $sessionId = session_id();
         self::assertTrue(session_write_close());
         $_SESSION = [];
-        $_COOKIE[SessionService::SESSION_NAME] = $sessionId;
+        $this->requestInput->setCookie(SessionService::SESSION_NAME, $sessionId);
 
         $beforeResume = time();
 
@@ -137,13 +127,14 @@ class SessionServiceTest extends SimpleTestCase
 
     public function testResumeSession_doesNotEmitRefreshedCookieWhenHeadersAreSent(): void
     {
-        $sessionService = new SessionService();
+        $requestInput = new RequestInput(server: [], cookies: []);
+        $sessionService = new SessionService(requestInput: $requestInput);
         $sessionService->setHeadersSentReader(static fn(): bool => true);
         $sessionService->startSession();
         $sessionId = session_id();
         self::assertTrue(session_write_close());
         $_SESSION = [];
-        $_COOKIE[SessionService::SESSION_NAME] = $sessionId;
+        $requestInput->setCookie(SessionService::SESSION_NAME, $sessionId);
         $this->withCapturedSessionCookies($sessionService, static function () use ($sessionService): void {
             $sessionService->resumeSession();
         });
@@ -152,13 +143,14 @@ class SessionServiceTest extends SimpleTestCase
         self::assertSame(PHP_SESSION_ACTIVE, session_status());
     }
 
-    public function testDiscardStaleSessionCookie_RemovesCookieFromRequest(): void
+    public function testDiscardStaleSessionCookie_RemovesCookieFromRequestInput(): void
     {
-        $_COOKIE[SessionService::SESSION_NAME] = 'stale-session-id';
+        $this->requestInput->setCookie(SessionService::SESSION_NAME, 'stale-session-id');
 
         $this->sessionService->discardStaleSessionCookie();
 
-        self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);
+        self::assertFalse($this->requestInput->hasCookie(SessionService::SESSION_NAME));
+        self::assertNull($this->requestInput->getCookie(SessionService::SESSION_NAME));
     }
 
     public function testStartSession_RegeneratesWhenAlreadyActiveInsteadOfThrowing(): void
@@ -266,7 +258,10 @@ class SessionServiceTest extends SimpleTestCase
             ) use (&$recorded): void {
                 $recorded[] = [$userId, $actionType, $context];
             });
-        $this->sessionService = new SessionService(auditLogService: $this->auditLogService);
+        $this->sessionService = new SessionService(
+            auditLogService: $this->auditLogService,
+            requestInput: $this->requestInput,
+        );
         $this->sessionService->startSession();
         $this->sessionService->setUserData(new SessionUserData(42, 'Logout User'));
 
@@ -309,7 +304,7 @@ class SessionServiceTest extends SimpleTestCase
         self::assertTrue(session_write_close());
 
         $_SESSION = [];
-        $_COOKIE[SessionService::SESSION_NAME] = $sessionId;
+        $this->requestInput->setCookie(SessionService::SESSION_NAME, $sessionId);
         $this->clock->setNow((clone $start)->modify('+30 days'));
         $this->withCapturedSessionCookies($this->sessionService, function (): void {
             $this->sessionService->resumeSession();
@@ -359,13 +354,13 @@ class SessionServiceTest extends SimpleTestCase
 
     public function testDiscardStaleSessionCookie_EmitsExpiredCookieWithSameSite(): void
     {
-        $_COOKIE[SessionService::SESSION_NAME] = 'stale-session-id';
+        $this->requestInput->setCookie(SessionService::SESSION_NAME, 'stale-session-id');
         $this->withCapturedSessionCookies($this->sessionService, function (): void {
             $this->sessionService->discardStaleSessionCookie();
         });
         $emittedCookies = $this->capturedSessionCookies();
 
-        self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);
+        self::assertFalse($this->requestInput->hasCookie(SessionService::SESSION_NAME));
         self::assertCount(1, $emittedCookies);
         self::assertSame('', $emittedCookies[0]['value']);
         self::assertLessThan(time(), $emittedCookies[0]['options']['expires']);
@@ -374,86 +369,103 @@ class SessionServiceTest extends SimpleTestCase
 
     public function testSessionCookieSecure_FollowsExplicitConfiguration(): void
     {
-        $_SERVER['HTTPS'] = 'on';
-        self::assertTrue($this->resumeAndGetEmittedSecure(new SessionService(true)));
-
-        unset($_SERVER['HTTPS']);
-        self::assertFalse($this->resumeAndGetEmittedSecure(new SessionService(false)));
+        self::assertTrue($this->resumeSecureWithServer(true, ['HTTPS' => 'on']));
+        self::assertFalse($this->resumeSecureWithServer(false, ['HTTPS' => 'on']));
     }
 
     public function testSessionCookieSecure_DerivesFromRequestSchemeWhenConfigurationIsNull(): void
     {
-        $_SERVER['HTTPS'] = 'on';
-        self::assertTrue($this->resumeAndGetEmittedSecure(new SessionService(null)));
-
-        unset($_SERVER['HTTPS']);
-        self::assertFalse($this->resumeAndGetEmittedSecure(new SessionService(null)));
-
-        $_SERVER['SERVER_PORT'] = '443';
-        self::assertTrue($this->resumeAndGetEmittedSecure(new SessionService(null)));
-
-        unset($_SERVER['SERVER_PORT']);
-        $_SERVER['REMOTE_ADDR'] = '198.51.100.10';
-        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https';
+        self::assertTrue($this->resumeSecureWithServer(null, ['HTTPS' => 'on']));
+        self::assertFalse($this->resumeSecureWithServer(null, []));
+        self::assertTrue($this->resumeSecureWithServer(null, ['SERVER_PORT' => '443']));
         self::assertFalse(
-            $this->resumeAndGetEmittedSecure(new SessionService(null)),
+            $this->resumeSecureWithServer(null, [
+                'REMOTE_ADDR' => '198.51.100.10',
+                'HTTP_X_FORWARDED_PROTO' => 'https',
+            ]),
             'an untrusted peer must not force the Secure flag',
         );
-
-        $_SERVER['HTTPS'] = 'on';
-        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'http';
         self::assertTrue(
-            $this->resumeAndGetEmittedSecure(new SessionService(null)),
+            $this->resumeSecureWithServer(null, [
+                'HTTPS' => 'on',
+                'HTTP_X_FORWARDED_PROTO' => 'http',
+            ]),
             'an untrusted forwarded value must not disable the actual HTTPS scheme',
         );
-        unset($_SERVER['HTTPS']);
-
-        $trustedResolver = new RequestSchemeResolver(new TrustedProxyMatcher(['10.0.0.1']));
-        $_SERVER['REMOTE_ADDR'] = '10.0.0.1';
-        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'http, https';
         self::assertTrue(
-            $this->resumeAndGetEmittedSecure(new SessionService(null, schemeResolver: $trustedResolver)),
+            $this->resumeSecureWithServer(null, [
+                'REMOTE_ADDR' => '10.0.0.1',
+                'HTTP_X_FORWARDED_PROTO' => 'http, https',
+            ], ['10.0.0.1']),
             'a trusted proxy forward of HTTPS must set the Secure flag',
         );
-
-        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'https, http';
         self::assertFalse(
-            $this->resumeAndGetEmittedSecure(new SessionService(null, schemeResolver: $trustedResolver)),
+            $this->resumeSecureWithServer(null, [
+                'REMOTE_ADDR' => '10.0.0.1',
+                'HTTP_X_FORWARDED_PROTO' => 'https, http',
+            ], ['10.0.0.1']),
             'the right-most forwarded value from the nearest trusted proxy wins',
         );
-
-        $_SERVER['HTTP_X_FORWARDED_PROTO'] = 'ftp';
-        $_SERVER['HTTPS'] = 'on';
         self::assertTrue(
-            $this->resumeAndGetEmittedSecure(new SessionService(null, schemeResolver: $trustedResolver)),
+            $this->resumeSecureWithServer(null, [
+                'REMOTE_ADDR' => '10.0.0.1',
+                'HTTP_X_FORWARDED_PROTO' => 'ftp',
+                'HTTPS' => 'on',
+            ], ['10.0.0.1']),
             'a malformed forwarded value falls back to the actual HTTPS scheme',
         );
     }
 
     public function testSessionCookieSecureFlagIsNotHardcodedInTheSharedOptions(): void
     {
-        $_SERVER['HTTPS'] = 'on';
+        $requestInput = new RequestInput(server: ['HTTPS' => 'on'], cookies: []);
+        $sessionService = new SessionService(false, requestInput: $requestInput);
 
-        $cookie = $this->resumeAndGetEmittedCookie(new SessionService(false));
+        $cookie = $this->resumeAndGetEmittedCookie($sessionService, $requestInput);
 
         self::assertFalse($cookie['options']['secure']);
         self::assertTrue($cookie['options']['httponly']);
         self::assertSame('Strict', $cookie['options']['samesite']);
     }
 
+    /**
+     * @param array<string, mixed> $server
+     * @param list<string> $trustedProxies
+     */
+    private function resumeSecureWithServer(
+        ?bool $cookieSecure,
+        array $server,
+        array $trustedProxies = [],
+    ): bool {
+        $requestInput = new RequestInput(server: $server, cookies: []);
+        $schemeResolver = new RequestSchemeResolver(
+            new TrustedProxyMatcher($trustedProxies),
+            $requestInput,
+        );
+        $sessionService = new SessionService(
+            $cookieSecure,
+            schemeResolver: $schemeResolver,
+            requestInput: $requestInput,
+        );
+
+        return $this->resumeAndGetEmittedCookie($sessionService, $requestInput)['options']['secure'] === true;
+    }
+
     /** @return array{name: string, value: string, options: array<string, int|string|bool>} */
-    private function resumeAndGetEmittedCookie(SessionService $sessionService): array
-    {
+    private function resumeAndGetEmittedCookie(
+        SessionService $sessionService,
+        RequestInput $requestInput,
+    ): array {
         $this->closeActiveSession();
         session_set_cookie_params($this->originalCookieParams);
-        $_COOKIE = [];
         $_SESSION = [];
+        $requestInput->setCookies([]);
 
         $sessionService->startSession();
         $sessionId = session_id();
         self::assertTrue(session_write_close());
         $_SESSION = [];
-        $_COOKIE[SessionService::SESSION_NAME] = $sessionId;
+        $requestInput->setCookie(SessionService::SESSION_NAME, $sessionId);
 
         $this->withCapturedSessionCookies($sessionService, static function () use ($sessionService): void {
             $sessionService->resumeSession();
@@ -464,11 +476,6 @@ class SessionServiceTest extends SimpleTestCase
 
         /** @var array{name: string, value: string, options: array<string, int|string|bool>} $emittedCookie */
         return $emittedCookie;
-    }
-
-    private function resumeAndGetEmittedSecure(SessionService $sessionService): bool
-    {
-        return $this->resumeAndGetEmittedCookie($sessionService)['options']['secure'] === true;
     }
 
     public function testCookieEmitterCanBeInjectedAndCleared(): void
@@ -511,7 +518,7 @@ class SessionServiceTest extends SimpleTestCase
 
     public function testSessionCookieIsMarkedHttpOnlyAndSameSiteStrict(): void
     {
-        $cookie = $this->resumeAndGetEmittedCookie($this->sessionService);
+        $cookie = $this->resumeAndGetEmittedCookie($this->sessionService, $this->requestInput);
 
         self::assertTrue($cookie['options']['httponly']);
         self::assertSame('Strict', $cookie['options']['samesite']);

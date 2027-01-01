@@ -13,6 +13,7 @@ use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\ApplicationCore;
 use SmolCms\Service\Core\CliCommandHandler;
 use SmolCms\Service\Core\ContextService;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\TestLogFiles;
@@ -27,6 +28,9 @@ class ApplicationCoreTest extends FunctionalTestCase
 
     #[Autowire]
     private ContextService $contextService;
+
+    #[Autowire]
+    private RequestInput $requestInput;
 
     public function testSimulateRequest_returnsNotFoundForUnknownPath(): void
     {
@@ -186,19 +190,24 @@ class ApplicationCoreTest extends FunctionalTestCase
         string $method = HttpMethod::GET->value,
         string $host = 'localhost',
     ): string {
-        $originalServer = $_SERVER;
-        $originalGet = $_GET;
-        $originalPost = $_POST;
-        $originalFiles = $_FILES;
+        $requestInput = $this->requestInput;
+        $originalServer = $requestInput->getServer();
+        $originalCookies = $requestInput->getCookies();
+        $originalQuery = $requestInput->getQueryParameters();
+        $originalPost = $requestInput->getPostParameters();
+        $originalFiles = $requestInput->getFiles();
         try {
-            $_SERVER = [
-                'HTTP_HOST' => $host,
-                'REQUEST_URI' => $path,
-                'REQUEST_METHOD' => $method,
-            ];
-            $_GET = [];
-            $_POST = [];
-            $_FILES = [];
+            $requestInput->replace(
+                server: [
+                    'HTTP_HOST' => $host,
+                    'REQUEST_URI' => $path,
+                    'REQUEST_METHOD' => $method,
+                ],
+                cookies: [],
+                queryParameters: [],
+                postParameters: [],
+                files: [],
+            );
 
             ob_start();
             try {
@@ -207,10 +216,13 @@ class ApplicationCoreTest extends FunctionalTestCase
                 $output = ob_get_clean();
             }
         } finally {
-            $_SERVER = $originalServer;
-            $_GET = $originalGet;
-            $_POST = $originalPost;
-            $_FILES = $originalFiles;
+            $requestInput->replace(
+                server: $originalServer,
+                cookies: $originalCookies,
+                queryParameters: $originalQuery,
+                postParameters: $originalPost,
+                files: $originalFiles,
+            );
         }
 
         self::assertIsString($output);

@@ -91,7 +91,6 @@ class ReauthControllerTest extends FunctionalTestCase
             session_destroy();
         }
         session_id('');
-        $_COOKIE = [];
         $_SESSION = [];
         parent::tearDown();
     }

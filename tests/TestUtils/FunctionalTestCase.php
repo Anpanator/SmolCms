@@ -25,6 +25,7 @@ use SmolCms\Service\Core\ApplicationCore;
 use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\DatabaseConnection;
 use SmolCms\Service\Core\LoggingService;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Core\ServiceBuilder;
 use SmolCms\Service\Core\Startup\RestrictDirectoryAccessStartupAction;
 use SmolCms\Service\DB\SqlHelper;
@@ -97,6 +98,15 @@ class FunctionalTestCase extends SimpleTestCase
         parent::setUp();
         TestLogFiles::resetLogFiles();
         $this->destroySessions();
+        /** @var RequestInput $requestInput */
+        $requestInput = self::$serviceBuilder->getService(RequestInput::class);
+        $requestInput->replace(
+            server: $requestInput->getServer(),
+            cookies: [],
+            queryParameters: [],
+            postParameters: [],
+            files: [],
+        );
         // Rebuild the schema for every test method. The in-memory database is
         // cheap to recreate, and executionOrder="defects" means rows must not
         // leak across methods in a class. The reset uses the fast schema

@@ -10,6 +10,7 @@ use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
 use SmolCms\Service\DB\SessionEntityService;
@@ -33,6 +34,9 @@ class TaskApiAuthTest extends FunctionalTestCase
 
     #[Autowire]
     private RequestIdentityService $requestIdentityService;
+
+    #[Autowire]
+    private RequestInput $requestInput;
 
     public function testAllTaskEndpointsRequireAuthentication(): void
     {
@@ -168,7 +172,7 @@ class TaskApiAuthTest extends FunctionalTestCase
         self::assertSame('Isolated API task', $this->decode($suggested)['tasks'][0]['title']);
         self::assertSame([], $this->capturedSessionCookies(), 'API key authentication must not emit a session cookie.');
         self::assertSame(PHP_SESSION_NONE, session_status());
-        self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);
+        self::assertFalse($this->requestInput->hasCookie(SessionService::SESSION_NAME));
         self::assertSame($sessionBefore, $_SESSION, 'API key authentication must not write session data.');
         self::assertSame($ownerId, $this->requestIdentityService->getUserId());
         self::assertTrue($this->requestIdentityService->isAuthenticatedViaApi());

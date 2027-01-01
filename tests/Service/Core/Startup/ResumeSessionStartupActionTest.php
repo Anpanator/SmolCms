@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Core\Startup;
 
+use SmolCms\Service\Core\RequestInput;
 use SmolCms\Service\Core\Session\SessionHandler;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\Startup\ResumeSessionStartupAction;
@@ -19,15 +20,8 @@ class ResumeSessionStartupActionTest extends FunctionalTestCase
     #[Autowire]
     private SessionService $sessionService;
 
-    /** @var array<string, mixed> */
-    private array $originalCookie;
-
-    protected function setUp(): void
-    {
-        $this->originalCookie = $_COOKIE;
-        $_COOKIE = [];
-        parent::setUp();
-    }
+    #[Autowire]
+    private RequestInput $requestInput;
 
     protected function tearDown(): void
     {
@@ -35,14 +29,13 @@ class ResumeSessionStartupActionTest extends FunctionalTestCase
             $_SESSION = [];
             session_destroy();
         }
-        $_COOKIE = $this->originalCookie;
         parent::tearDown();
     }
 
     public function testRunAction_WithoutCookieDoesNotStartSessionOrEmitCookie(): void
     {
         $this->withCapturedSessionCookies($this->sessionService, function (): void {
-            $action = new ResumeSessionStartupAction($this->sessionService, $this->sessionHandler);
+            $action = $this->createAction();
             $action->runAction();
         });
 
@@ -52,12 +45,13 @@ class ResumeSessionStartupActionTest extends FunctionalTestCase
 
     public function testRunAction_DiscardsStaleCookieWithoutStartingSession(): void
     {
-        $_COOKIE[SessionService::SESSION_NAME] = 'missing-session-id';
-        $action = new ResumeSessionStartupAction($this->sessionService, $this->sessionHandler);
+        $this->requestInput->setCookie(SessionService::SESSION_NAME, 'missing-session-id');
+        $action = $this->createAction();
 
         $action->runAction();
 
-        self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);
+        self::assertFalse($this->requestInput->hasCookie(SessionService::SESSION_NAME));
+        self::assertNull($this->requestInput->getCookie(SessionService::SESSION_NAME));
         self::assertSame(PHP_SESSION_NONE, session_status());
     }
 
@@ -69,12 +63,21 @@ class ResumeSessionStartupActionTest extends FunctionalTestCase
         self::assertTrue(session_write_close());
 
         $_SESSION = [];
-        $_COOKIE[SessionService::SESSION_NAME] = $sessionId;
-        $action = new ResumeSessionStartupAction($this->sessionService, $this->sessionHandler);
+        $this->requestInput->setCookie(SessionService::SESSION_NAME, $sessionId);
+        $action = $this->createAction();
 
         $action->runAction();
 
         self::assertSame(PHP_SESSION_ACTIVE, session_status());
         self::assertSame('value', $_SESSION['marker']);
+    }
+
+    private function createAction(): ResumeSessionStartupAction
+    {
+        return new ResumeSessionStartupAction(
+            $this->sessionService,
+            $this->sessionHandler,
+            $this->requestInput,
+        );
     }
 }

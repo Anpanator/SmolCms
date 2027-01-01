@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Architecture;
 
+use SmolCms\Service\Core\RequestInput;
+use SmolCms\Service\Core\RequestSchemeResolver;
 use SmolCms\Service\Core\Startup\SetSecurityHeadersStartupAction;
 use SmolCms\TestUtils\SimpleTestCase;
 
@@ -23,22 +25,6 @@ class SecurityHeaderParityTest extends SimpleTestCase
         'reference' => ROOT_DIR . '/private/references/nginx.conf',
     ];
 
-    /** @var array<string, mixed> */
-    private array $originalServer;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        $this->originalServer = $_SERVER;
-        unset($_SERVER['HTTPS'], $_SERVER['HTTP_X_FORWARDED_PROTO'], $_SERVER['SERVER_PORT']);
-    }
-
-    protected function tearDown(): void
-    {
-        $_SERVER = $this->originalServer;
-        parent::tearDown();
-    }
-
     public function testSnippetDefinesTheSecurityHeadersOnEveryResponseCode(): void
     {
         self::assertSame([
@@ -56,6 +42,7 @@ class SecurityHeaderParityTest extends SimpleTestCase
     {
         $emittedHeaders = [];
         $action = new SetSecurityHeadersStartupAction(
+            schemeResolver: new RequestSchemeResolver(requestInput: new RequestInput(server: [])),
             headerEmitter: static function (string $header) use (&$emittedHeaders): void {
                 $emittedHeaders[] = $header;
             },

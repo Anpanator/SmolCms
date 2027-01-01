@@ -22,9 +22,6 @@ class CorsServiceTest extends SimpleTestCase
 {
     private CorsService $corsService;
 
-    /** @var array<string, mixed> */
-    private array $originalCookie;
-
     protected function setUp(): void
     {
         parent::setUp();
@@ -32,14 +29,6 @@ class CorsServiceTest extends SimpleTestCase
             new HandlerMetadata(),
             allowedOrigins: ['https://localhost', 'https://app.example'],
         );
-        $this->originalCookie = $_COOKIE;
-        $_COOKIE = [];
-    }
-
-    protected function tearDown(): void
-    {
-        $_COOKIE = $this->originalCookie;
-        parent::tearDown();
     }
 
     public function testIsCrossOriginDetectsFetchMetadataAndMismatchedOrigins(): void
@@ -407,7 +396,7 @@ class CorsServiceTest extends SimpleTestCase
         self::assertFalse($this->corsService->hasBearerAuthorization($this->createRequest([])));
     }
 
-    public function testHasSessionCookieChecksTheHeaderAndCookieSuperglobal(): void
+    public function testHasSessionCookieChecksOnlyTheRequestCookieHeader(): void
     {
         self::assertTrue($this->corsService->hasSessionCookie($this->createRequest([
             HttpHeader::COOKIE->value => 'theme=dark; ' . SessionService::SESSION_NAME . '=abc',
@@ -415,9 +404,18 @@ class CorsServiceTest extends SimpleTestCase
         self::assertFalse($this->corsService->hasSessionCookie($this->createRequest([
             HttpHeader::COOKIE->value => 'theme=dark; other=abc',
         ])));
+        self::assertFalse($this->corsService->hasSessionCookie($this->createRequest([])));
 
-        $_COOKIE[SessionService::SESSION_NAME] = 'abc';
-        self::assertTrue($this->corsService->hasSessionCookie($this->createRequest([])));
+        $originalCookie = $_COOKIE;
+        try {
+            $_COOKIE[SessionService::SESSION_NAME] = 'abc';
+            self::assertFalse(
+                $this->corsService->hasSessionCookie($this->createRequest([])),
+                'CorsService must not fall back to the cookie superglobal.',
+            );
+        } finally {
+            $_COOKIE = $originalCookie;
+        }
     }
 
     /** @param array<string, string> $headers */
