@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Project;
 
-use DateTime;
 use PDO;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\ProjectFieldType;
