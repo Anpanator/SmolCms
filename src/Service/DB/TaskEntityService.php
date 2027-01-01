@@ -55,23 +55,9 @@ readonly class TaskEntityService extends EntityService
             ->maxResults($limit)
             ->skipResults($offset);
 
-        $countCriteria = $this->buildSearchCriteria(
-            $visibleProjectIds,
-            $projectId,
-            $projectIdValue,
-            $stateId,
-            $stateName,
-            $titleQuery,
-            $priorityMin,
-            $priorityMax,
-            $createdFrom,
-            $createdToExclusive,
-            $fieldFilters,
-        );
-
         return [
             'tasks' => $this->execute($criteria) ?? [],
-            'total' => $this->countResults($countCriteria),
+            'total' => $this->countResults($criteria),
         ];
     }
 
@@ -155,12 +141,13 @@ readonly class TaskEntityService extends EntityService
         $criteria->select(TaskEntity::class);
         $parameters = [];
 
-        $criteria->andWhereRaw(
-            'EXISTS (SELECT 1 FROM project_task pt_visible WHERE pt_visible.task_id = task.id'
-            . ' AND pt_visible.project_id IN ('
-            . $this->buildIntegerPlaceholders('search_visible', $visibleProjectIds, $parameters)
-            . '))'
-        );
+        $criteria->andWhereRaw($this->buildVisibleMembershipCondition(
+            alias: 'pt_visible',
+            parameterPrefix: 'search',
+            visibleProjectIds: $visibleProjectIds,
+            projectId: null,
+            parameters: $parameters,
+        ));
 
         if ($projectId !== null) {
             $parameters['search_project'] = $projectId;
@@ -172,52 +159,39 @@ readonly class TaskEntityService extends EntityService
 
         if ($projectIdValue !== null) {
             $parameters['search_project_id_value'] = $projectIdValue;
-            $valueCondition = 'EXISTS (SELECT 1 FROM project_task pt_value'
-                . ' WHERE pt_value.task_id = task.id'
-                . ' AND pt_value.project_id_value = :search_project_id_value'
-                . ' AND pt_value.project_id IN ('
-                . $this->buildIntegerPlaceholders('search_value_visible', $visibleProjectIds, $parameters)
-                . ')';
-            if ($projectId !== null) {
-                $parameters['search_value_project'] = $projectId;
-                $valueCondition .= ' AND pt_value.project_id = :search_value_project';
-            }
-            $criteria->andWhereRaw($valueCondition . ')');
+            $criteria->andWhereRaw($this->buildVisibleMembershipCondition(
+                alias: 'pt_value',
+                parameterPrefix: 'search_value',
+                visibleProjectIds: $visibleProjectIds,
+                projectId: $projectId,
+                parameters: $parameters,
+                membershipCondition: 'pt_value.project_id_value = :search_project_id_value',
+            ));
         }
 
         if ($stateId !== null) {
             $parameters['search_state'] = $stateId;
-            $stateCondition = 'EXISTS (SELECT 1 FROM project_task pt_state'
-                . ' WHERE pt_state.task_id = task.id'
-                . ' AND pt_state.state_id = :search_state'
-                . ' AND pt_state.project_id IN ('
-                . $this->buildIntegerPlaceholders('search_state_visible', $visibleProjectIds, $parameters)
-                . ')';
-            if ($projectId !== null) {
-                $parameters['search_state_project'] = $projectId;
-                $stateCondition .= ' AND pt_state.project_id = :search_state_project';
-            }
-            $criteria->andWhereRaw($stateCondition . ')');
+            $criteria->andWhereRaw($this->buildVisibleMembershipCondition(
+                alias: 'pt_state',
+                parameterPrefix: 'search_state',
+                visibleProjectIds: $visibleProjectIds,
+                projectId: $projectId,
+                parameters: $parameters,
+                membershipCondition: 'pt_state.state_id = :search_state',
+            ));
         }
 
         if ($stateName !== null) {
             $parameters['search_state_name'] = $stateName;
-            $stateNameCondition = 'EXISTS (SELECT 1 FROM project_task pt_state_name'
-                . ' JOIN project_state ps_state_name ON ps_state_name.id = pt_state_name.state_id'
-                . ' WHERE pt_state_name.task_id = task.id'
-                . ' AND ps_state_name.name = :search_state_name COLLATE NOCASE'
-                . ' AND pt_state_name.project_id IN ('
-                . $this->buildIntegerPlaceholders(
-                    'search_state_name_visible',
-                    $visibleProjectIds,
-                    $parameters,
-                )
-                . ')';
-            if ($projectId !== null) {
-                $parameters['search_state_name_project'] = $projectId;
-                $stateNameCondition .= ' AND pt_state_name.project_id = :search_state_name_project';
-            }
-            $criteria->andWhereRaw($stateNameCondition . ')');
+            $criteria->andWhereRaw($this->buildVisibleMembershipCondition(
+                alias: 'pt_state_name',
+                parameterPrefix: 'search_state_name',
+                visibleProjectIds: $visibleProjectIds,
+                projectId: $projectId,
+                parameters: $parameters,
+                joins: ' JOIN project_state ps_state_name ON ps_state_name.id = pt_state_name.state_id',
+                membershipCondition: 'ps_state_name.name = :search_state_name COLLATE NOCASE',
+            ));
         }
 
         if ($titleQuery !== null && $titleQuery !== '') {
@@ -255,28 +229,48 @@ readonly class TaskEntityService extends EntityService
             $criteria->andWhereColumn('created', QueryCriteria::OPERATOR_LESS_THAN, 'search_created_to');
         }
 
-        foreach (array_values($fieldFilters) as $index => $filter) {
-            $alias = 'search_field_' . $index;
-            $idParameter = 'search_field_id_' . $index;
-            $valueParameter = 'search_field_value_' . $index;
-            $parameters[$idParameter] = $filter['fieldId'];
-            $parameters[$valueParameter] = $filter['value'];
-            $condition = 'EXISTS (SELECT 1 FROM task_field_value ' . $alias
-                . ' WHERE ' . $alias . '.task_id = task.id'
-                . ' AND ' . $alias . '.field_id = :' . $idParameter;
-            if ($filter['fieldType'] === 'text') {
-                $parameters[$valueParameter] = SqlHelper::foldCaseLikePattern($filter['value']);
-                $condition .= ' AND ' . SqlHelper::foldCaseSql($alias . '.value')
-                    . " LIKE :$valueParameter ESCAPE '\\'";
-            } elseif ($filter['fieldType'] === 'number') {
-                $condition .= ' AND CAST(' . $alias . ".value AS REAL) = CAST(:$valueParameter AS REAL)";
-            } else {
-                $condition .= ' AND ' . $alias . ".value = :$valueParameter";
-            }
-            $criteria->andWhereRaw($condition . ')');
-        }
+        TaskFieldFilterSql::addConditions(
+            $criteria,
+            $parameters,
+            $fieldFilters,
+            'search_field',
+            'task.id',
+        );
 
         return $criteria->withParameters($parameters);
+    }
+
+    /**
+     * @param list<int> $visibleProjectIds
+     * @param array<string, int> $parameters
+     */
+    private function buildVisibleMembershipCondition(
+        string $alias,
+        string $parameterPrefix,
+        array $visibleProjectIds,
+        ?int $projectId,
+        array &$parameters,
+        string $joins = '',
+        string $membershipCondition = '',
+    ): string {
+        $condition = 'EXISTS (SELECT 1 FROM project_task ' . $alias . $joins
+            . ' WHERE ' . $alias . '.task_id = task.id';
+        if ($membershipCondition !== '') {
+            $condition .= ' AND ' . $membershipCondition;
+        }
+        $condition .= ' AND ' . $alias . '.project_id IN ('
+            . $this->buildIntegerPlaceholders(
+                $parameterPrefix . '_visible',
+                $visibleProjectIds,
+                $parameters,
+            )
+            . ')';
+        if ($projectId !== null) {
+            $projectParameter = $parameterPrefix . '_project';
+            $parameters[$projectParameter] = $projectId;
+            $condition .= ' AND ' . $alias . '.project_id = :' . $projectParameter;
+        }
+        return $condition . ')';
     }
 
     /**

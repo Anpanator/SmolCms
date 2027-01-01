@@ -176,26 +176,13 @@ readonly class ProjectTaskEntityService extends EntityService
             );
         }
 
-        foreach (array_values($fieldFilters) as $index => $filter) {
-            $alias = 'board_field_' . $index;
-            $idParameter = 'board_field_id_' . $index;
-            $valueParameter = 'board_field_value_' . $index;
-            $parameters[$idParameter] = $filter['fieldId'];
-            $parameters[$valueParameter] = $filter['value'];
-            $condition = 'EXISTS (SELECT 1 FROM task_field_value ' . $alias
-                . ' WHERE ' . $alias . '.task_id = project_task.task_id'
-                . ' AND ' . $alias . '.field_id = :' . $idParameter;
-            if ($filter['fieldType'] === 'text') {
-                $parameters[$valueParameter] = SqlHelper::foldCaseLikePattern($filter['value']);
-                $condition .= ' AND ' . SqlHelper::foldCaseSql($alias . '.value')
-                    . " LIKE :$valueParameter ESCAPE '\\'";
-            } elseif ($filter['fieldType'] === 'number') {
-                $condition .= ' AND CAST(' . $alias . ".value AS REAL) = CAST(:$valueParameter AS REAL)";
-            } else {
-                $condition .= ' AND ' . $alias . ".value = :$valueParameter";
-            }
-            $criteria->andWhereRaw($condition . ')');
-        }
+        TaskFieldFilterSql::addConditions(
+            $criteria,
+            $parameters,
+            $fieldFilters,
+            'board_field',
+            'project_task.task_id',
+        );
 
         return $criteria->withParameters($parameters);
     }
