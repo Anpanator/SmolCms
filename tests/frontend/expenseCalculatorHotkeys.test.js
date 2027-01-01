@@ -509,6 +509,47 @@ export async function testArrowHotkeysAreSuppressedByModalsAndResumeAfterClose(f
     }
 }
 
+export async function testArrowHotkeysAreSuppressedByNativeAndAriaDialogs(fixture) {
+    const mounted = await loadOpenView(baseHandler(), fixture);
+    const {view, fetchMock, restore} = mounted;
+    const nativeDialog = document.createElement('dialog');
+    nativeDialog.setAttribute('open', '');
+    const ariaDialog = document.createElement('div');
+    ariaDialog.setAttribute('role', 'dialog');
+    ariaDialog.setAttribute('aria-modal', 'true');
+    try {
+        const count = summaryCalls(fetchMock).length;
+        document.body.append(nativeDialog);
+        try {
+            const event = pressKey(view, 'ArrowRight');
+            assertFalse(event.defaultPrevented, 'an open native dialog must suppress shortcuts');
+        } finally {
+            nativeDialog.remove();
+        }
+        document.body.append(ariaDialog);
+        try {
+            const event = pressKey(view, 'ArrowUp');
+            assertFalse(event.defaultPrevented, 'an aria-modal dialog must suppress shortcuts');
+        } finally {
+            ariaDialog.remove();
+        }
+        await settle();
+        assertEqual(summaryCalls(fetchMock).length, count, 'blocked shortcuts must not request summaries');
+        assertEqual(pressedView(view), 'monthly');
+        assertEqual(periodHeading(view), 'December 2026');
+
+        const resumed = pressKey(view, 'ArrowRight');
+        assertTrue(resumed.defaultPrevented, 'shortcuts should resume after dialogs close');
+        await settle();
+        assertEqual(lastSummaryParams(fetchMock).get('month'), '1');
+    } finally {
+        nativeDialog.remove();
+        ariaDialog.remove();
+        closeAllModals();
+        restore();
+    }
+}
+
 export async function testArrowRepeatNavigatesEachPeriod(fixture) {
     const mounted = await loadOpenView(baseHandler(), fixture);
     const {view, fetchMock, restore} = mounted;

@@ -1,5 +1,6 @@
 /** Shared queue selection, detail-loading, keyboard, and moderation actions. */
 import {isAbortError} from './api.js';
+import {shouldIgnoreHotkeyEvent} from './hotkeys.js';
 
 /**
  * @param {{
@@ -235,11 +236,7 @@ export function createModerationQueue({
     }
 
     function handleKeyboard(event) {
-        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
-            || (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]'))) {
-            return;
-        }
-        if (!activeItem) {
+        if (shouldIgnoreHotkeyEvent(event) || !activeItem) {
             return;
         }
 

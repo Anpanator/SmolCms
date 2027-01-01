@@ -13,6 +13,7 @@ export const HOTKEY_KEYS = Object.freeze([
 const registeredHotkeys = new Set(HOTKEY_KEYS);
 const viewHandlers = new WeakMap();
 const editableEventTypes = ['keypress', 'keyup'];
+const modalBlockerSelector = '.modal-backdrop, dialog[open], [role="dialog"][aria-modal="true"]';
 
 /**
  * Associate this view's supported page shortcuts with their handlers.
@@ -63,8 +64,7 @@ export function createHotkeyHandler(container, getActiveView = () => container.f
             event.stopPropagation();
             return;
         }
-        if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
-            || document.querySelector('.modal-backdrop') !== null || !registeredHotkeys.has(event.key)) {
+        if (shouldIgnoreHotkeyEvent(event) || !registeredHotkeys.has(event.key)) {
             return;
         }
 
@@ -97,6 +97,22 @@ export function createHotkeyHandler(container, getActiveView = () => container.f
             document.removeEventListener('keydown', handleOutsideKeyDown);
         },
     };
+}
+
+/**
+ * Whether a keyboard event must not trigger a page shortcut.
+ *
+ * @param {KeyboardEvent} event
+ * @returns {boolean}
+ */
+export function shouldIgnoreHotkeyEvent(event) {
+    return event.defaultPrevented
+        || event.altKey
+        || event.ctrlKey
+        || event.metaKey
+        || event.shiftKey
+        || isEditableTarget(event.target)
+        || document.querySelector(modalBlockerSelector) !== null;
 }
 
 function isEditableTarget(target) {

@@ -8,7 +8,7 @@ import {get, postJson} from '../api.js';
 import {AccessLevel, hasAccessLevel} from '../accessLevel.js';
 import {el} from '../dom.js';
 import {clearMessage, createMessageBox, messageForStatus, showMessage} from '../forms.js';
-import {registerViewHotkeys} from '../hotkeys.js';
+import {registerViewHotkeys, shouldIgnoreHotkeyEvent} from '../hotkeys.js';
 import {createImageDetails} from '../imageDetails.js';
 import {createImageRatingControl} from '../imageRating.js';
 import {createQuickTagsToggle, createQuickTagsView} from '../quickTags.js';
@@ -151,13 +151,7 @@ export function createTagmeView({session, query: _query, signal = null} = {}) {
     }
 
     function handleKeyboard(event) {
-        const target = event.target;
-        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
-            || (target instanceof Element && (
-                target.closest('input, textarea, select') !== null
-                || (target instanceof HTMLElement && target.isContentEditable)
-            ))
-            || document.querySelector('.modal-backdrop') !== null) {
+        if (shouldIgnoreHotkeyEvent(event)) {
             return;
         }
 

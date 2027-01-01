@@ -17,7 +17,7 @@ import {
     setFieldErrors,
     showMessage,
 } from '../forms.js';
-import {registerViewHotkeys} from '../hotkeys.js';
+import {registerViewHotkeys, shouldIgnoreHotkeyEvent} from '../hotkeys.js';
 import {projectApiPath, RoutePath} from '../routes.js';
 import {LIMITS, validateCalculationTitle} from '../validation.js';
 
@@ -839,7 +839,7 @@ export function createExpenseCalculatorView({
     }
 
     function handleNavigationKey(event) {
-        if (isKeyboardNavigationBlocked(event) || !isCalculationWorkspaceActive()) {
+        if (shouldIgnoreHotkeyEvent(event) || !isCalculationWorkspaceActive()) {
             return;
         }
         if (event.key === 'ArrowLeft') {
@@ -1441,7 +1441,7 @@ function createSharedExpenseCalculatorView({
     }
 
     function handleNavigationKey(event) {
-        if (isKeyboardNavigationBlocked(event) || !isCalculationWorkspaceActive()) {
+        if (shouldIgnoreHotkeyEvent(event) || !isCalculationWorkspaceActive()) {
             return;
         }
         if (event.key === 'ArrowLeft') {
@@ -1486,26 +1486,6 @@ function localDateFromNow(now) {
     const value = typeof now === 'function' ? now() : now;
     const date = value instanceof Date && !Number.isNaN(value.getTime()) ? value : new Date();
     return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12, 0, 0, 0);
-}
-
-function isKeyboardNavigationBlocked(event) {
-    if (event.defaultPrevented
-        || event.altKey
-        || event.ctrlKey
-        || event.metaKey
-        || event.shiftKey) {
-        return true;
-    }
-    const target = event.target;
-    if (target instanceof Element && (
-        target.closest('input, textarea, select, [contenteditable="true"]') !== null
-        || (target instanceof HTMLElement && target.isContentEditable)
-    )) {
-        return true;
-    }
-    return document.querySelector(
-        '.modal-backdrop, dialog[open], [role="dialog"][aria-modal="true"]',
-    ) !== null;
 }
 
 function buildSharedDetailUrl(calculationId, shareToken) {

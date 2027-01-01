@@ -16,7 +16,7 @@ import {createQuickTagsToggle, createQuickTagsView} from '../quickTags.js';
 import {createSearchView, normalizeTags} from '../search.js';
 import {RoutePath} from '../routes.js';
 import {createTagList} from '../tagList.js';
-import {registerViewHotkeys} from '../hotkeys.js';
+import {registerViewHotkeys, shouldIgnoreHotkeyEvent} from '../hotkeys.js';
 
 export {formatFileSize};
 
@@ -182,13 +182,7 @@ export function createImageView({
     }
 
     function handleKeyboard(event) {
-        const target = event.target;
-        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
-            || (target instanceof Element && (
-                target.closest('input, textarea, select') !== null
-                || (target instanceof HTMLElement && target.isContentEditable)
-            ))
-            || document.querySelector('.modal-backdrop') !== null) {
+        if (shouldIgnoreHotkeyEvent(event)) {
             return;
         }
 

@@ -1,4 +1,4 @@
-import {assertEqual, assertTrue, settle} from './assert.js';
+import {assertEqual, assertFalse, assertTrue, settle} from './assert.js';
 import {ApiError} from '../../public/js/api.js';
 import {createModerationQueue} from '../../public/js/moderationQueue.js';
 
@@ -76,6 +76,84 @@ export async function testModerationQueueKeyboardSelectionAndActionsShareState()
     assertEqual(queue.getItems().map((item) => item.id).join('|'), '7');
     assertEqual(rendered.at(-1).join('|'), '7');
     assertTrue(disabledStates.includes(true));
+}
+
+export async function testModerationQueueKeyboardUsesSharedHotkeyFiltering() {
+    const {queue, selected, actions} = createQueue({
+        fetchQueue: async () => [{id: 7}, {id: 3}],
+        fetchDetails: async (item) => ({downloadSrc: `/${item.id}`}),
+        submitAction: async () => {},
+    });
+    await queue.load();
+    assertEqual(selected.join('|'), '7');
+
+    const target = document.createElement('section');
+    const input = document.createElement('input');
+    target.append(input);
+    document.body.append(target);
+    target.addEventListener('keydown', queue.handleKeyboard);
+    const press = (dispatchTarget, key, options = {}) => {
+        const event = new KeyboardEvent('keydown', {
+            key,
+            bubbles: true,
+            cancelable: true,
+            ...options,
+        });
+        dispatchTarget.dispatchEvent(event);
+        return event;
+    };
+    const blockers = [
+        ['modal backdrop', () => {
+            const element = document.createElement('div');
+            element.className = 'modal-backdrop';
+            return element;
+        }],
+        ['open dialog', () => {
+            const element = document.createElement('dialog');
+            element.setAttribute('open', '');
+            return element;
+        }],
+        ['aria-modal dialog', () => {
+            const element = document.createElement('div');
+            element.setAttribute('role', 'dialog');
+            element.setAttribute('aria-modal', 'true');
+            return element;
+        }],
+    ];
+    try {
+        assertFalse(press(input, 'ArrowDown').defaultPrevented, 'editable targets should keep native behavior');
+        assertFalse(
+            press(target, 'ArrowDown', {altKey: true}).defaultPrevented,
+            'modified keys should not navigate',
+        );
+        const prevented = new KeyboardEvent('keydown', {
+            key: 'ArrowDown',
+            bubbles: true,
+            cancelable: true,
+        });
+        prevented.preventDefault();
+        target.dispatchEvent(prevented);
+        for (const [label, createBlocker] of blockers) {
+            const blocker = createBlocker();
+            document.body.append(blocker);
+            try {
+                assertFalse(
+                    press(target, 'ArrowDown').defaultPrevented,
+                    `${label} should suppress queue shortcuts`,
+                );
+            } finally {
+                blocker.remove();
+            }
+        }
+        assertEqual(selected.join('|'), '7', 'blocked keys must not change the selection');
+        assertEqual(actions.length, 0, 'blocked keys must not submit actions');
+
+        const resumed = press(target, 'ArrowDown');
+        assertTrue(resumed.defaultPrevented, 'queue shortcuts should resume after blockers close');
+        assertEqual(selected.join('|'), '7|3');
+    } finally {
+        target.remove();
+    }
 }
 
 export async function testModerationQueueActionErrorsRefreshUnlessForbiddenOrUnauthenticated() {

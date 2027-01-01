@@ -11,7 +11,7 @@ import {createSearchView, normalizeTags} from '../search.js';
 import {messageForStatus} from '../forms.js';
 import {RoutePath} from '../routes.js';
 import {createTagLinkList, normalizeActiveTags} from '../tagLinks.js';
-import {registerViewHotkeys} from '../hotkeys.js';
+import {registerViewHotkeys, shouldIgnoreHotkeyEvent} from '../hotkeys.js';
 
 const IMAGES_URL = RoutePath.API_IMAGES;
 const DEFAULT_PER_PAGE = 20;
@@ -137,11 +137,7 @@ export function createHomeView({
     return view;
 
     function handleKeyboard(event) {
-        const target = event.target;
-        if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
-            || (target instanceof Element && target.closest('input, textarea, select') !== null)
-            || (target instanceof HTMLElement && target.isContentEditable)
-            || document.querySelector('.modal-backdrop') !== null) {
+        if (shouldIgnoreHotkeyEvent(event)) {
             return;
         }
 
