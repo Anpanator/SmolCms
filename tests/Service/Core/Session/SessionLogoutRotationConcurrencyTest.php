@@ -21,6 +21,7 @@ use SmolCms\Service\DB\UserService;
 use SmolCms\Service\User\UserManagementPolicy;
 use SmolCms\Service\Validation\Validator;
 use SmolCms\TestUtils\Attributes\Stub;
+use SmolCms\TestUtils\FileSystemTestUtils;
 use SmolCms\TestUtils\SimpleTestCase;
 
 /** Two real connections prove that a post-logout rotation cannot insert N. */
@@ -46,18 +47,7 @@ class SessionLogoutRotationConcurrencyTest extends SimpleTestCase
     public static function setUpBeforeClass(): void
     {
         parent::setUpBeforeClass();
-        $home = getenv('HOME');
-        if (!is_string($home) || $home === '') {
-            self::fail('HOME must be set for the isolated logout-rotation database.');
-        }
-        $scratchDirectory = $home . '/tmp';
-        if (!is_dir($scratchDirectory)) {
-            mkdir($scratchDirectory, 0777, true);
-        }
-        $databaseFile = tempnam($scratchDirectory, 'smolcms-logout-rotation-');
-        if ($databaseFile === false) {
-            self::fail('Could not create a temporary database file.');
-        }
+        $databaseFile = FileSystemTestUtils::createTemporaryDatabaseFile('smolcms-logout-rotation-');
         self::$databaseFile = $databaseFile;
         $connection = new DatabaseConnection('sqlite:' . $databaseFile);
         $schema = file_get_contents(ROOT_DIR . '/private/init/init_sqlite.sql');
@@ -71,15 +61,7 @@ class SessionLogoutRotationConcurrencyTest extends SimpleTestCase
     public static function tearDownAfterClass(): void
     {
         parent::tearDownAfterClass();
-        foreach ([
-            self::$databaseFile,
-            self::$databaseFile . '-wal',
-            self::$databaseFile . '-shm',
-        ] as $path) {
-            if (is_file($path)) {
-                unlink($path);
-            }
-        }
+        FileSystemTestUtils::removeDatabaseFiles(self::$databaseFile);
     }
 
     protected function setUp(): void

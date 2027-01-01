@@ -15,6 +15,7 @@ use SmolCms\Service\DB\QueryBuilder;
 use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\Validation\Validator;
 use SmolCms\TestUtils\Attributes\Stub;
+use SmolCms\TestUtils\FileSystemTestUtils;
 use SmolCms\TestUtils\SimpleTestCase;
 
 /**
@@ -39,18 +40,7 @@ class SessionHandlerConcurrencyTest extends SimpleTestCase
     public static function setUpBeforeClass(): void
     {
         parent::setUpBeforeClass();
-        $home = getenv('HOME');
-        if (!is_string($home) || $home === '') {
-            self::fail('HOME must be set for the isolated session database.');
-        }
-        $scratchDirectory = $home . '/tmp';
-        if (!is_dir($scratchDirectory)) {
-            mkdir($scratchDirectory, 0777, true);
-        }
-        $databaseFile = tempnam($scratchDirectory, 'smolcms-session-cas-');
-        if ($databaseFile === false) {
-            self::fail('Could not create a temporary database file.');
-        }
+        $databaseFile = FileSystemTestUtils::createTemporaryDatabaseFile('smolcms-session-cas-');
         self::$databaseFile = $databaseFile;
 
         $connection = new DatabaseConnection('sqlite:' . $databaseFile);
@@ -65,15 +55,7 @@ class SessionHandlerConcurrencyTest extends SimpleTestCase
     public static function tearDownAfterClass(): void
     {
         parent::tearDownAfterClass();
-        foreach ([
-            self::$databaseFile,
-            self::$databaseFile . '-wal',
-            self::$databaseFile . '-shm',
-        ] as $path) {
-            if (is_file($path)) {
-                unlink($path);
-            }
-        }
+        FileSystemTestUtils::removeDatabaseFiles(self::$databaseFile);
     }
 
     protected function setUp(): void

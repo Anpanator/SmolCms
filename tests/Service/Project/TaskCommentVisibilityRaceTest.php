@@ -20,6 +20,7 @@ use SmolCms\Service\Project\ProjectService;
 use SmolCms\Service\Project\TaskCommentService;
 use SmolCms\Service\Project\TaskService;
 use SmolCms\TestUtils\Attributes\Autowire;
+use SmolCms\TestUtils\FileSystemTestUtils;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\ProjectTaskFixtureTrait;
@@ -51,19 +52,9 @@ class TaskCommentVisibilityRaceTest extends FunctionalTestCase
 
     public static function setUpBeforeClass(): void
     {
-        $home = getenv('HOME');
-        if (!is_string($home) || $home === '') {
-            self::fail('HOME must be set for the isolated comment-race database.');
-        }
-        $scratchDirectory = $home . '/tmp';
-        if (!is_dir($scratchDirectory)) {
-            mkdir($scratchDirectory, 0777, true);
-        }
-        $databaseFile = tempnam($scratchDirectory, 'smolcms-comment-visibility-race-');
-        if ($databaseFile === false) {
-            self::fail('Could not create a temporary database file.');
-        }
-        self::$databaseFile = $databaseFile;
+        self::$databaseFile = FileSystemTestUtils::createTemporaryDatabaseFile(
+            'smolcms-comment-visibility-race-',
+        );
         self::$hook = new ProjectCommentVisibilityHook();
 
         parent::setUpBeforeClass();
@@ -92,15 +83,7 @@ class TaskCommentVisibilityRaceTest extends FunctionalTestCase
     {
         self::$hook->reset();
         parent::tearDownAfterClass();
-        foreach ([
-            self::$databaseFile,
-            self::$databaseFile . '-wal',
-            self::$databaseFile . '-shm',
-        ] as $path) {
-            if (is_file($path)) {
-                unlink($path);
-            }
-        }
+        FileSystemTestUtils::removeDatabaseFiles(self::$databaseFile);
     }
 
     protected function setUp(): void

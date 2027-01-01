@@ -25,6 +25,7 @@ use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\User\UserManagementPolicy;
 use SmolCms\TestUtils\Attributes\Autowire;
+use SmolCms\TestUtils\FileSystemTestUtils;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\UserFixtureTrait;
@@ -48,19 +49,7 @@ class AuthControllerRehashRaceTest extends FunctionalTestCase
 
     public static function setUpBeforeClass(): void
     {
-        $home = getenv('HOME');
-        if (!is_string($home) || $home === '') {
-            self::fail('HOME must be set for the isolated rehash-race database.');
-        }
-        $scratchDirectory = $home . '/tmp';
-        if (!is_dir($scratchDirectory)) {
-            mkdir($scratchDirectory, 0777, true);
-        }
-        $databaseFile = tempnam($scratchDirectory, 'smolcms-rehash-race-');
-        if ($databaseFile === false) {
-            self::fail('Could not create a temporary database file.');
-        }
-        self::$databaseFile = $databaseFile;
+        self::$databaseFile = FileSystemTestUtils::createTemporaryDatabaseFile('smolcms-rehash-race-');
         self::$hook = new RehashRaceHook();
 
         parent::setUpBeforeClass();
@@ -96,15 +85,7 @@ class AuthControllerRehashRaceTest extends FunctionalTestCase
     {
         self::$hook->reset();
         parent::tearDownAfterClass();
-        foreach ([
-            self::$databaseFile,
-            self::$databaseFile . '-wal',
-            self::$databaseFile . '-shm',
-        ] as $path) {
-            if (is_file($path)) {
-                unlink($path);
-            }
-        }
+        FileSystemTestUtils::removeDatabaseFiles(self::$databaseFile);
     }
 
     protected function setUp(): void

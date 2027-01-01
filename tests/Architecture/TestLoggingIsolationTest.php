@@ -73,6 +73,20 @@ class TestLoggingIsolationTest extends FunctionalTestCase
         self::assertSame($runDirectory, dirname($secondPath));
     }
 
+    public function testScratchDirectoriesAreUniqueAndInsideTheRunDirectory(): void
+    {
+        $runDirectory = TestLogFiles::getRunDirectory();
+        $first = TestLogFiles::createScratchDirectory('isolation-dir');
+        $second = TestLogFiles::createScratchDirectory('isolation-dir');
+
+        self::assertDirectoryExists($first);
+        self::assertDirectoryExists($second);
+        self::assertNotSame($first, $second);
+        self::assertSame($runDirectory, dirname($first));
+        self::assertSame($runDirectory, dirname($second));
+        self::assertMatchesRegularExpression('/^isolation-dir-[0-9a-f]{16}$/', basename($first));
+    }
+
     public function testResettingScratchLogsClearsEntriesWithoutTouchingProductionLogs(): void
     {
         $productionLogsBefore = self::productionLogSnapshot();

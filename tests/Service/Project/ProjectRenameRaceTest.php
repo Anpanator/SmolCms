@@ -20,6 +20,7 @@ use SmolCms\Service\Project\ProjectAccessService;
 use SmolCms\Service\Project\ProjectService;
 use SmolCms\TestUtils\AssertThrowsTrait;
 use SmolCms\TestUtils\Attributes\Autowire;
+use SmolCms\TestUtils\FileSystemTestUtils;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\ProjectTaskFixtureTrait;
@@ -46,19 +47,7 @@ class ProjectRenameRaceTest extends FunctionalTestCase
 
     public static function setUpBeforeClass(): void
     {
-        $home = getenv('HOME');
-        if (!is_string($home) || $home === '') {
-            self::fail('HOME must be set for the isolated rename-test database.');
-        }
-        $scratchDirectory = $home . '/tmp';
-        if (!is_dir($scratchDirectory)) {
-            mkdir($scratchDirectory, 0777, true);
-        }
-        $databaseFile = tempnam($scratchDirectory, 'smolcms-project-rename-race-');
-        if ($databaseFile === false) {
-            self::fail('Could not create a temporary database file.');
-        }
-        self::$databaseFile = $databaseFile;
+        self::$databaseFile = FileSystemTestUtils::createTemporaryDatabaseFile('smolcms-project-rename-race-');
         self::$hook = new ProjectRenameRaceHook();
 
         parent::setUpBeforeClass();
@@ -76,15 +65,7 @@ class ProjectRenameRaceTest extends FunctionalTestCase
     {
         self::$hook->reset();
         parent::tearDownAfterClass();
-        foreach ([
-            self::$databaseFile,
-            self::$databaseFile . '-wal',
-            self::$databaseFile . '-shm',
-        ] as $path) {
-            if (is_file($path)) {
-                unlink($path);
-            }
-        }
+        FileSystemTestUtils::removeDatabaseFiles(self::$databaseFile);
     }
 
     protected function setUp(): void

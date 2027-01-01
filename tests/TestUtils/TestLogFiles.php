@@ -66,6 +66,16 @@ final class TestLogFiles
         return self::getRunDirectory() . '/' . $prefix . '-' . bin2hex(random_bytes(8)) . '.log';
     }
 
+    /** Creates a unique scratch directory inside the run directory for repository-local test files. */
+    public static function createScratchDirectory(string $prefix): string
+    {
+        $directory = self::getRunDirectory() . '/' . $prefix . '-' . bin2hex(random_bytes(8));
+        if (!mkdir($directory, 0777, true) && !is_dir($directory)) {
+            throw new RuntimeException("Could not create the test scratch directory: $directory");
+        }
+        return $directory;
+    }
+
     /** Creates or empties both scratch logs so entries cannot leak between tests. */
     public static function resetLogFiles(): void
     {

@@ -7,6 +7,7 @@ namespace SmolCms\Test\Service\Core;
 use PDO;
 use PDOException;
 use SmolCms\Service\Core\DatabaseConnection;
+use SmolCms\TestUtils\FileSystemTestUtils;
 use SmolCms\TestUtils\SimpleTestCase;
 
 class DatabaseConnectionTest extends SimpleTestCase
@@ -18,22 +19,14 @@ class DatabaseConnectionTest extends SimpleTestCase
     {
         parent::setUp();
 
-        $databaseFile = tempnam(sys_get_temp_dir(), 'smolcms-db-');
-        if ($databaseFile === false) {
-            self::fail('Could not create a temporary database file.');
-        }
-        $this->databaseFile = $databaseFile;
+        $this->databaseFile = FileSystemTestUtils::createTemporaryDatabaseFile('smolcms-db-');
         $this->connection = new DatabaseConnection('sqlite:' . $this->databaseFile);
     }
 
     protected function tearDown(): void
     {
         unset($this->connection);
-        foreach ([$this->databaseFile, $this->databaseFile . '-wal', $this->databaseFile . '-shm'] as $path) {
-            if (is_file($path)) {
-                unlink($path);
-            }
-        }
+        FileSystemTestUtils::removeDatabaseFiles($this->databaseFile);
         parent::tearDown();
     }
 

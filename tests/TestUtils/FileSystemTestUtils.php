@@ -13,13 +13,58 @@ final class FileSystemTestUtils
     {
     }
 
+    /** Returns the user scratch root (~/tmp), creating it when necessary. */
+    public static function getScratchDirectory(): string
+    {
+        $home = getenv('HOME');
+        if (!is_string($home) || $home === '' || !str_starts_with($home, '/')) {
+            throw new RuntimeException('HOME must be an absolute path to create test scratch files.');
+        }
+        $scratchDirectory = rtrim($home, '/') . '/tmp';
+        if (!is_dir($scratchDirectory) && !mkdir($scratchDirectory, 0777, true) && !is_dir($scratchDirectory)) {
+            throw new RuntimeException("Could not create the test scratch directory: $scratchDirectory");
+        }
+        return $scratchDirectory;
+    }
+
     public static function createTemporaryDirectory(string $prefix): string
     {
-        $path = sys_get_temp_dir() . '/' . $prefix . '-' . bin2hex(random_bytes(8));
+        $path = self::getScratchDirectory() . '/' . $prefix . '-' . bin2hex(random_bytes(8));
         if (!mkdir($path, 0777, true) && !is_dir($path)) {
             throw new RuntimeException("Could not create temporary directory: $path");
         }
         return $path;
+    }
+
+    /** Creates a uniquely named empty file in the user scratch directory (~/tmp). */
+    public static function createTemporaryFile(string $prefix): string
+    {
+        $path = tempnam(self::getScratchDirectory(), $prefix);
+        if ($path === false) {
+            throw new RuntimeException("Could not create temporary file with prefix: $prefix");
+        }
+        return $path;
+    }
+
+    /** Creates a uniquely named file for a file-backed SQLite test database in ~/tmp. */
+    public static function createTemporaryDatabaseFile(string $prefix): string
+    {
+        return self::createTemporaryFile($prefix);
+    }
+
+    /** Removes a test database file together with any SQLite sidecar files. */
+    public static function removeDatabaseFiles(string $databaseFile): void
+    {
+        foreach ([
+            $databaseFile,
+            $databaseFile . '-wal',
+            $databaseFile . '-shm',
+            $databaseFile . '-journal',
+        ] as $path) {
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
     }
 
     /** Removes a directory including all nested files, symlinks and subdirectories. */

@@ -19,6 +19,7 @@ use SmolCms\Service\Image\ImagePathLayout;
 use SmolCms\Service\Image\ImageQueryService;
 use SmolCms\Service\Image\ImageReviewService;
 use SmolCms\TestUtils\Attributes\Autowire;
+use SmolCms\TestUtils\FileSystemTestUtils;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\TestLogFiles;
@@ -353,17 +354,18 @@ class ImageReviewServiceTest extends FunctionalTestCase
             checksum: $checksum,
         );
         $originalPath = IMAGE_STORAGE_DIR . '/' . ImagePathLayout::originalRelativePath($checksum, 'jpeg');
-        $targetPath = ROOT_DIR . '/private/review-file-target-' . bin2hex(random_bytes(4)) . '.txt';
+        $targetPath = FileSystemTestUtils::createTemporaryFile('smolcms-review-file-target-');
         $logBefore = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logBefore);
 
-        if (!is_dir(dirname($originalPath)) && !mkdir(dirname($originalPath), 0777, true) && !is_dir(dirname($originalPath))) {
-            self::fail('Could not create the image-storage shard for the rejection test.');
-        }
-        self::assertNotFalse(file_put_contents($targetPath, 'outside the app-level whitelist'));
-        self::assertTrue(symlink($targetPath, $originalPath));
-
         try {
+            if (!is_dir(dirname($originalPath))
+                && !mkdir(dirname($originalPath), 0777, true)
+                && !is_dir(dirname($originalPath))) {
+                self::fail('Could not create the image-storage shard for the rejection test.');
+            }
+            self::assertNotFalse(file_put_contents($targetPath, 'outside the app-level whitelist'));
+            self::assertTrue(symlink($targetPath, $originalPath));
             self::assertTrue($this->imageReviewService->reject($image->getId()));
             self::assertNull($this->imageEntityService->findOneById($image->getId()));
             self::assertTrue(is_link($originalPath));

@@ -36,6 +36,7 @@ use SmolCms\Service\Image\ImageStorageService;
 use SmolCms\Service\Image\ImageUploadService;
 use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\TestUtils\Attributes\Autowire;
+use SmolCms\TestUtils\FileSystemTestUtils;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\TestLogFiles;
@@ -83,10 +84,7 @@ class ImageCleanupConcurrencyTest extends FunctionalTestCase
 
     public static function setUpBeforeClass(): void
     {
-        $databaseFile = tempnam(sys_get_temp_dir(), 'smolcms-image-cleanup-race-');
-        if ($databaseFile === false) {
-            self::fail('Could not create a temporary database file.');
-        }
+        $databaseFile = FileSystemTestUtils::createTemporaryDatabaseFile('smolcms-image-cleanup-race-');
         self::$databaseFile = $databaseFile;
         self::$hook = new CleanupRaceHook();
 
@@ -174,15 +172,7 @@ class ImageCleanupConcurrencyTest extends FunctionalTestCase
     {
         parent::tearDownAfterClass();
         self::$hook->reset();
-        foreach ([
-            self::$databaseFile,
-            self::$databaseFile . '-wal',
-            self::$databaseFile . '-shm',
-        ] as $path) {
-            if (is_file($path)) {
-                unlink($path);
-            }
-        }
+        FileSystemTestUtils::removeDatabaseFiles(self::$databaseFile);
     }
 
     protected function setUp(): void

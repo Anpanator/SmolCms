@@ -64,10 +64,14 @@ tests, trigger fault injection, and concurrency tests that bypass services.
 Tests load `private/init/init_sqlite.sql` only; call `loadImportedTagSeed()`
 when the reference tags from `import_tags.sql` are needed. Upload tests stub
 `ImageUploadValidator` because `is_uploaded_file()` fails outside real uploads.
-Keep test-created files under `private/init`, `private/sql`, or
-`private/upload`. `TestLogFiles` manages per-run scratch logs under
-`private/init/test-logs/`; additional service graphs must override
-`LoggingService` with the same paths. Use `RequestFactory`'s
+Keep repository-local test-created files under `private/init`, `private/sql`,
+or `private/upload`. `TestLogFiles` manages per-run scratch logs and scratch
+directories under `private/init/test-logs/`; additional service graphs must
+override `LoggingService` with the same paths. Cross-process test scratch files
+and file-backed SQLite databases live under `~/tmp` through
+`FileSystemTestUtils` (never `/tmp`); temporary files for outside-whitelist
+checks also belong there or in a narrow subdirectory of the run-scoped scratch
+directory. Use `RequestFactory`'s
 `setBodyReader()`/`setHeaderReader()` seams instead of function shims.
 
 PHPUnit runs with `executionOrder="defects"` and strict issue handling; tests

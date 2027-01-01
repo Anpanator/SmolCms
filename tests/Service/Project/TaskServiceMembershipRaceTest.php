@@ -14,6 +14,7 @@ use SmolCms\Service\DB\ProjectTaskEntityService;
 use SmolCms\Service\DB\QueryBuilder;
 use SmolCms\Service\Project\TaskService;
 use SmolCms\TestUtils\Attributes\Autowire;
+use SmolCms\TestUtils\FileSystemTestUtils;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ProjectTaskFixtureTrait;
 use SmolCms\TestUtils\TestServices\RacingProjectTaskEntityService;
@@ -40,11 +41,7 @@ class TaskServiceMembershipRaceTest extends FunctionalTestCase
 
     public static function setUpBeforeClass(): void
     {
-        $databaseFile = tempnam(sys_get_temp_dir(), 'smolcms-task-membership-race-');
-        if ($databaseFile === false) {
-            self::fail('Could not create a temporary database file.');
-        }
-        self::$databaseFile = $databaseFile;
+        self::$databaseFile = FileSystemTestUtils::createTemporaryDatabaseFile('smolcms-task-membership-race-');
         self::$hook = new TaskMembershipRaceHook();
 
         parent::setUpBeforeClass();
@@ -73,15 +70,7 @@ class TaskServiceMembershipRaceTest extends FunctionalTestCase
     {
         parent::tearDownAfterClass();
         self::$hook->setAfterCountForTask(null);
-        foreach ([
-            self::$databaseFile,
-            self::$databaseFile . '-wal',
-            self::$databaseFile . '-shm',
-        ] as $path) {
-            if (is_file($path)) {
-                unlink($path);
-            }
-        }
+        FileSystemTestUtils::removeDatabaseFiles(self::$databaseFile);
     }
 
     protected function setUp(): void

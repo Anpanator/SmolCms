@@ -20,6 +20,7 @@ use SmolCms\Service\Project\TaskCommentService;
 use SmolCms\Service\Project\TaskService;
 use SmolCms\TestUtils\AssertThrowsTrait;
 use SmolCms\TestUtils\Attributes\Autowire;
+use SmolCms\TestUtils\FileSystemTestUtils;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ProjectTaskFixtureTrait;
 use SmolCms\TestUtils\TestServices\RacingTaskCommentEntityService;
@@ -56,11 +57,9 @@ class TaskCommentDecisionRaceTest extends FunctionalTestCase
 
     public static function setUpBeforeClass(): void
     {
-        $databaseFile = tempnam(sys_get_temp_dir(), 'smolcms-task-comment-decision-race-');
-        if ($databaseFile === false) {
-            self::fail('Could not create a temporary database file.');
-        }
-        self::$databaseFile = $databaseFile;
+        self::$databaseFile = FileSystemTestUtils::createTemporaryDatabaseFile(
+            'smolcms-task-comment-decision-race-',
+        );
         self::$hook = new TaskCommentDecisionRaceHook();
 
         parent::setUpBeforeClass();
@@ -89,15 +88,7 @@ class TaskCommentDecisionRaceTest extends FunctionalTestCase
     {
         parent::tearDownAfterClass();
         self::$hook->reset();
-        foreach ([
-            self::$databaseFile,
-            self::$databaseFile . '-wal',
-            self::$databaseFile . '-shm',
-        ] as $path) {
-            if (is_file($path)) {
-                unlink($path);
-            }
-        }
+        FileSystemTestUtils::removeDatabaseFiles(self::$databaseFile);
     }
 
     protected function setUp(): void
