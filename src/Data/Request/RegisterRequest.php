@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace SmolCms\Data\Request;
 
 use SensitiveParameter;
+use SmolCms\Service\Validation\Attribute\ValidateNoNullBytes;
 use SmolCms\Service\Validation\Attribute\ValidateNotNull;
 use SmolCms\Service\Validation\Attribute\ValidateSameAs;
 use SmolCms\Service\Validation\Attribute\ValidateStringSize;
@@ -14,12 +15,14 @@ readonly class RegisterRequest extends ValidatedRequest
     public function __construct(
         Request        $rawRequest,
         #[SensitiveParameter]
+        #[ValidateNoNullBytes]
         #[ValidateStringSize(minLength: 10, maxLength: 72)]
         #[ValidateStringSizeBytes(max: 72)]
         #[ValidateNotNull]
         public ?string $password,
         #[SensitiveParameter]
         #[ValidateSameAs(property: 'password')]
+        #[ValidateNoNullBytes]
         #[ValidateStringSize(minLength: 10, maxLength: 72)]
         #[ValidateStringSizeBytes(max: 72)]
         #[ValidateNotNull]

@@ -19,6 +19,7 @@ use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\TestLogFiles;
 
 class RegisterControllerTest extends FunctionalTestCase
 {
@@ -338,6 +339,52 @@ class RegisterControllerTest extends FunctionalTestCase
         $response = $this->simulateRequest($request);
 
         self::assertSame(HttpStatus::BAD_REQUEST, $response->getStatus());
+    }
+
+    public function testPostAction_RejectsNulBytePasswordsFromJsonAndUrlEncodedRequestsWithoutCreatingUserOrErrorLog(): void
+    {
+        $loginName = 'nul-password-' . bin2hex(random_bytes(4));
+        $jsonBody = json_encode([
+            'password' => "abcdefghi\0",
+            'passwordRepeat' => "abcdefghi\0",
+            'displayName' => 'NUL Password User',
+            'loginName' => $loginName,
+        ], JSON_THROW_ON_ERROR);
+        self::assertStringContainsString('\\u0000', $jsonBody);
+        $jsonPayload = json_decode($jsonBody, true, 512, JSON_THROW_ON_ERROR);
+
+        $formBody = http_build_query([
+            'password' => "abcdefghi\0",
+            'passwordRepeat' => "abcdefghi\0",
+            'displayName' => 'NUL Password User',
+            'loginName' => $loginName,
+        ]);
+        self::assertStringContainsString('abcdefghi%00', $formBody);
+        $formPayload = [];
+        parse_str($formBody, $formPayload);
+
+        foreach ([
+            'json' => [$jsonPayload, 'application/json'],
+            'url-encoded form' => [$formPayload, 'application/x-www-form-urlencoded'],
+        ] as $encoding => [$postParams, $contentType]) {
+            $response = $this->simulateRequest(new Request(
+                url: $this->url,
+                method: HttpMethod::POST,
+                postParams: $postParams,
+                contentType: $contentType,
+                bodyPresent: true,
+            ));
+
+            self::assertSame(HttpStatus::BAD_REQUEST, $response->getStatus(), $encoding);
+            self::assertNull($this->userService->findOneByLoginName($loginName), $encoding);
+        }
+
+        self::assertSame('', file_get_contents(TestLogFiles::getErrorLogFilePath()));
+        $infoLog = file_get_contents(TestLogFiles::getInfoLogFilePath());
+        self::assertIsString($infoLog);
+        self::assertStringNotContainsString('[ERROR]', $infoLog);
+        self::assertStringNotContainsString('HTTP 500', $infoLog);
+        self::assertStringContainsString('HTTP 400', $infoLog);
     }
 
     public function testPostAction_AcceptsMultibytePasswordAtByteLimit(): void

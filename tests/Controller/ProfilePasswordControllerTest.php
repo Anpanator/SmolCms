@@ -379,6 +379,40 @@ class ProfilePasswordControllerTest extends FunctionalTestCase
         self::assertTrue(password_verify($shortest, $changed->getPassword()));
     }
 
+    public function testPasswordChangeRejectsJsonNulBytePasswordsWithoutMutationOrErrorLog(): void
+    {
+        $user = $this->createUser('nul-validation');
+        $userId = IdTestUtils::requireId($user->getId());
+        $this->signIn($user);
+        $this->sessionService->setWebAuthnReauthConfirmation($userId);
+
+        $jsonBody = json_encode([
+            'newPassword' => "abcdefghi\0",
+            'newPasswordRepeat' => "abcdefghi\0",
+        ], JSON_THROW_ON_ERROR);
+        self::assertStringContainsString('\\u0000', $jsonBody);
+        $payload = json_decode($jsonBody, true, 512, JSON_THROW_ON_ERROR);
+
+        $this->assertEmptyError(
+            HttpStatus::BAD_REQUEST,
+            $this->dispatch(HttpMethod::POST, '/api/profile/password', $payload),
+        );
+        $unchanged = $this->userService->findOneById($userId);
+        self::assertNotNull($unchanged);
+        self::assertTrue(password_verify(self::OLD_PASSWORD, $unchanged->getPassword()));
+        self::assertSame([], $this->auditEntries($userId, AuditActionType::USER_PASSWORD_CHANGED));
+        self::assertTrue(
+            $this->sessionService->hasValidWebAuthnReauthConfirmation($userId),
+            'validation failures must not consume the re-authentication confirmation',
+        );
+        self::assertSame('', file_get_contents(TestLogFiles::getErrorLogFilePath()));
+        $infoLog = file_get_contents(TestLogFiles::getInfoLogFilePath());
+        self::assertIsString($infoLog);
+        self::assertStringNotContainsString('[ERROR]', $infoLog);
+        self::assertStringNotContainsString('HTTP 500', $infoLog);
+        self::assertStringContainsString('HTTP 400', $infoLog);
+    }
+
     public function testFailedPasswordUpdateReturnsConflictWithoutConsumingConfirmationOrAuditing(): void
     {
         $user = $this->createUser('failed-update');

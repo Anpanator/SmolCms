@@ -127,7 +127,7 @@ and aborted views discard stale load and mutation responses.
 `POST /api/profile/password` is a session-only `NOVICE` endpoint; API keys are
 not accepted and unsafe requests require same-origin checks and CSRF. It accepts
 `{newPassword, newPasswordRepeat}` with the registration password rules (10 to
-72 characters, at most 72 UTF-8 bytes, matching repetition). A fresh
+72 characters, at most 72 UTF-8 bytes, no NUL bytes, matching repetition). A fresh
 re-authentication confirmation is required (`428` otherwise, before hashing or
 writing); users with registered security keys therefore complete a WebAuthn
 assertion through `POST /api/reauth` first, while users without keys confirm the

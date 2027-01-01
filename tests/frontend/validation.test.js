@@ -40,6 +40,8 @@ export function testPasswordValidation() {
     assertEqual(validatePassword('ä'.repeat(36)), null, '72 bytes must be accepted');
     assertEqual(validatePassword('a'.repeat(LIMITS.passwordMin)), null);
     assertEqual(validatePassword('a'.repeat(LIMITS.passwordMax)), null);
+    assertEqual(validatePassword('abcdefghi\u0000'), 'Password must not contain NUL bytes.');
+    assertEqual(validatePassword('abc\u0000defghi'), 'Password must not contain NUL bytes.');
     assertEqual(validatePassword('😀'.repeat(LIMITS.passwordMin)), null, 'password length counts Unicode code points');
     assertEqual(
         validatePassword('😀'.repeat(LIMITS.passwordMax + 1)),

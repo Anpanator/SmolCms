@@ -22,6 +22,10 @@ readonly class UserSettingsUpdateRequest extends ValidatedRequest
 
 `ValidateStringSize` measures Unicode code points and rejects malformed UTF-8;
 `trim: true` trims surrounding whitespace (not used for passwords).
+`ValidateNoNullBytes` rejects strings containing a NUL byte (`0x00`); all
+password and password-repetition fields in registration, login,
+re-authentication, and password change apply it so values that bcrypt cannot
+hash fail validation with an empty `400` before reaching controllers.
 `ValidateTagName` and `ValidateCategoryName` share their rules with the tag
 services through `TagName`. `ValidateCalendarDate` and the date parsers in the
 expense calculator, image meta filters, project fields, and task search share

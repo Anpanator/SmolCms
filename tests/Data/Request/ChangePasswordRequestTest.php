@@ -67,6 +67,18 @@ class ChangePasswordRequestTest extends SimpleTestCase
         self::assertTrue($result->isValid());
     }
 
+    public function testNulBytesInPasswordsAreRejected(): void
+    {
+        foreach (["abcdefghi\0", "\0abcdefghi", "abc\0defghi"] as $password) {
+            $result = $this->validator->validate($this->createRequest($password, $password));
+
+            self::assertFalse($result->isValid(), var_export($password, true));
+            self::assertSame(['newPassword', 'newPasswordRepeat'], array_keys($result->getMessages()));
+            self::assertStringContainsString('ValidateNoNullBytes', $result->getMessages()['newPassword']);
+            self::assertStringContainsString('ValidateNoNullBytes', $result->getMessages()['newPasswordRepeat']);
+        }
+    }
+
     private function createRequest(?string $newPassword, ?string $newPasswordRepeat): ChangePasswordRequest
     {
         return new ChangePasswordRequest(

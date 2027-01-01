@@ -59,6 +59,7 @@ class ReauthRequestTest extends SimpleTestCase
             'short',
             str_repeat('a', 73),
             str_repeat('😀', 19),
+            "abcdefghi\0",
         ] as $password) {
             self::assertFalse(
                 $this->validator->validate(new ReauthRequest($raw, $password))->isValid(),

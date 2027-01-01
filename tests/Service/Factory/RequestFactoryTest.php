@@ -556,6 +556,23 @@ protected function tearDown(): void
         self::assertSame(['name' => 'Ada', 'count' => 3], $request->postParams);
     }
 
+    public function testBuildRequestFromGlobals_decodesJsonNulEscapeAsANulByte(): void
+    {
+        $this->setRequestGlobals(
+            method: 'POST',
+            postParams: [],
+            headers: [HttpHeader::CONTENT_TYPE->value => HttpContentType::JSON->value],
+        );
+        $this->requestFactory->setBodyReader(
+            static fn(string $stream): string => '{"password":"abcdefghi\\u0000"}',
+        );
+        $this->expectUrl('http://example.com/resource?from=uri');
+
+        $request = $this->requestFactory->buildRequestFromGlobals();
+
+        self::assertSame(['password' => "abcdefghi\0"], $request->postParams);
+    }
+
     public static function invalidJsonBodyProvider(): array
     {
         return [

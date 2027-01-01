@@ -101,6 +101,21 @@ class RegisterRequestTest extends SimpleTestCase
         self::assertTrue($result->isValid());
     }
 
+    public function testNulBytesInPasswordsAreRejected(): void
+    {
+        foreach (["abcdefghi\0", "\0abcdefghi", "abc\0defghi"] as $password) {
+            $result = $this->validator->validate($this->createRequest(
+                password: $password,
+                passwordRepeat: $password,
+            ));
+
+            self::assertFalse($result->isValid(), var_export($password, true));
+            self::assertSame(['password', 'passwordRepeat'], array_keys($result->getMessages()));
+            self::assertStringContainsString('ValidateNoNullBytes', $result->getMessages()['password']);
+            self::assertStringContainsString('ValidateNoNullBytes', $result->getMessages()['passwordRepeat']);
+        }
+    }
+
     private function createRequest(string $password, string $passwordRepeat): RegisterRequest
     {
         return new RegisterRequest(

@@ -26,6 +26,7 @@ use SmolCms\Data\Request\ShareLink\CreateShareLinkRequest;
 use SmolCms\Data\Request\ValidatedRequest;
 use SmolCms\Data\Request\WebAuthn\WebAuthnRegistrationRequest;
 use SmolCms\Service\Project\ProjectFieldValueRules;
+use SmolCms\Service\Validation\Attribute\ValidateNoNullBytes;
 use SmolCms\Service\Validation\Attribute\ValidateRange;
 use SmolCms\Service\Validation\Attribute\ValidateStringSize;
 use SmolCms\Service\Validation\Attribute\ValidateStringSizeBytes;
@@ -232,6 +233,23 @@ final class ValidationContractTest extends SimpleTestCase
         }
         self::assertFalse(self::stringSize(LoginRequest::class, 'password')->trim());
         self::assertFalse(self::stringSize(ReauthRequest::class, 'password')->trim());
+    }
+
+    public function testPasswordFieldsRejectNulBytes(): void
+    {
+        foreach ([
+            [LoginRequest::class, 'password'],
+            [ReauthRequest::class, 'password'],
+            [RegisterRequest::class, 'password'],
+            [RegisterRequest::class, 'passwordRepeat'],
+            [ChangePasswordRequest::class, 'newPassword'],
+            [ChangePasswordRequest::class, 'newPasswordRepeat'],
+        ] as [$requestClass, $field]) {
+            self::assertNotEmpty(
+                (new ReflectionProperty($requestClass, $field))->getAttributes(ValidateNoNullBytes::class),
+                "$requestClass::$field must reject NUL bytes.",
+            );
+        }
     }
 
     /** @return list<class-string<ValidatedRequest>> */

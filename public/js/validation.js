@@ -4,7 +4,7 @@
  * so they cannot drift from the backend request attributes. Server validation
  * is authoritative.
  * - loginName: 1..loginNameMax characters, measured without surrounding whitespace
- * - password: passwordMin..passwordMax characters and at most passwordMaxBytes UTF-8 bytes
+ * - password: passwordMin..passwordMax characters, at most passwordMaxBytes UTF-8 bytes, no NUL bytes
  * - displayName: 1..displayNameMax characters, measured without surrounding whitespace
  * - tag/category names: 1..tagNameMax characters after whitespace normalization, no commas
  * - blacklisted tags: at most blacklistedTagsMax entries of 1..tagNameMax characters
@@ -58,6 +58,9 @@ export function validatePassword(password) {
     const bytes = new TextEncoder().encode(password).length;
     if (bytes > LIMITS.passwordMaxBytes) {
         return `Password must be at most ${LIMITS.passwordMaxBytes} bytes.`;
+    }
+    if (password.includes('\0')) {
+        return 'Password must not contain NUL bytes.';
     }
     return null;
 }
