@@ -21,7 +21,7 @@ Client-page GET routes return this shell, so deep links survive reloads.
   `forms.js`, `modal.js`, `reauth.js`, `webauthn.js`, `autoSuggest.js`,
   `searchBox.js`, `tagNames.js`, `tagLinks.js`, `hotkeys.js`,
   `imageTaggingWorkspace.js`, `imageDetails.js`, `imageRating.js`, `tagList.js`,
-  `quickTags.js`, `shareLinks.js`, and
+  `quickTags.js`, `shareLinks.js`, `shareLinkList.js`, and
   `expenseCalculator/{dates,money,model,shareLinkModal,transactionModal,workspace}.js`.
   `ids.js` centralizes positive safe-integer ID and page-number parsing;
   `normalize.js` centralizes response-shape coercion and project-state
@@ -355,13 +355,16 @@ The Share link button opens `expenseCalculator/shareLinkModal.js` for the
 current calculation. The modal lists that calculation's active links with
 metadata and a copyable absolute URL, supports Copy and confirmed Delete, and
 generates new links with an optional name and 1-day or Permanent validity.
-`shareLinks.js` strictly normalizes owner payloads and builds absolute display
-and copy URLs from the current browser origin while stored links stay relative.
 The Settings page (`/settings`) shows a *Share links* column (the third
 column) with a table that loads all active links, shows Name, Target, Created,
 Validity, Last used, Use count, and Actions with the URL, Copy, and confirmed
 Delete, and offers Retry on a failed load without blocking profile saving or
-API-key actions.
+API-key actions. The modal and the Settings table share `shareLinkList.js` for
+loading, client-side filtering, copy feedback, delete confirmation,
+404-as-deleted handling, and busy-state transitions; each surface supplies its
+own row or item layout. `shareLinks.js` strictly normalizes owner payloads, provides shared display labels, and builds absolute
+display and copy URLs from the current browser origin while stored links stay
+relative.
 
 Opening `/expense-calculator` with a non-empty `share` query parameter switches
 the view to read-only shared mode using the public

@@ -17,13 +17,19 @@ import {
     showMessage,
 } from '../forms.js';
 import {
-    absoluteShareLinkUrl,
-    copyToClipboard,
-    deleteShareLink,
-    fetchShareLinks,
     formatShareLinkTimestamp,
+    SHARE_LINK_LABELS,
+    shareLinkDisplayName,
+    shareLinkLastUsedLabel,
     shareLinkTargetLabel,
+    shareLinkValidityLabel,
 } from '../shareLinks.js';
+import {
+    createShareLinkActionButtons,
+    createShareLinkListManager,
+    createShareLinkUrlInput,
+    SHARE_LINK_LOADING_MESSAGE,
+} from '../shareLinkList.js';
 import {executeWithReauth, ReauthError} from '../reauth.js';
 import {projectApiPath, RoutePath} from '../routes.js';
 import {attachTagSuggestions} from '../search.js';
@@ -46,7 +52,15 @@ import {
 const API_KEY_STATE_UNKNOWN = 'unknown';
 const API_KEY_STATE_NONE = 'none';
 const API_KEY_STATE_PRESENT = 'present';
-const SHARE_LINK_COLUMNS = ['Name', 'Target', 'Created', 'Validity', 'Last used', 'Use count', 'Actions'];
+const SHARE_LINK_COLUMNS = [
+    'Name',
+    'Target',
+    SHARE_LINK_LABELS.created,
+    SHARE_LINK_LABELS.validity,
+    SHARE_LINK_LABELS.lastUsed,
+    SHARE_LINK_LABELS.useCount,
+    'Actions',
+];
 const WEBAUTHN_COLUMNS = ['Name', 'Created', 'Last used', 'Actions'];
 let nextShareLinksTitleId = 1;
 let nextWebAuthnTitleId = 1;
@@ -670,7 +684,7 @@ function createShareLinksSection({signal}) {
     const status = el('p', {
         className: 'profile-share-links-status',
         attributes: {role: 'status'},
-        children: 'Loading share links…',
+        children: SHARE_LINK_LOADING_MESSAGE,
     });
     const loadErrorText = el('p', {
         className: 'form-message form-message--error profile-share-links-load-error-text',
@@ -733,107 +747,78 @@ function createShareLinksSection({signal}) {
         ],
     });
 
-    let links = [];
-    let loadVersion = 0;
-    let loading = false;
-    let confirmingDelete = false;
-    let activeConfirmDialog = null;
-    let deletingId = null;
-
-    function isStale() {
-        return signal?.aborted === true;
-    }
-
-    function closeActiveConfirmDialog() {
-        if (activeConfirmDialog === null) {
-            return;
-        }
-        const dialog = activeConfirmDialog;
-        activeConfirmDialog = null;
-        dialog.close();
-    }
-
-    function handleAbort() {
-        loadVersion++;
-        closeActiveConfirmDialog();
-    }
-
-    if (signal !== null) {
-        if (!signal.aborted) {
-            signal.addEventListener('abort', handleAbort, {once: true});
-        }
-    }
-
-    function syncBusyState() {
-        const busy = confirmingDelete || deletingId !== null;
-        for (const row of tbody.querySelectorAll('tr[data-share-link-id]')) {
-            const pending = deletingId !== null
-                && row.getAttribute('data-share-link-id') === String(deletingId);
-            const deleteButton = row.querySelector('.profile-share-links-delete');
-            if (deleteButton !== null) {
-                deleteButton.disabled = busy;
-            }
-            const copyButton = row.querySelector('.profile-share-links-copy');
-            if (copyButton !== null) {
-                copyButton.disabled = pending;
-            }
-            row.classList.toggle('profile-share-links-row--pending', pending);
-            if (pending) {
-                row.setAttribute('aria-busy', 'true');
-            } else {
-                row.removeAttribute('aria-busy');
-            }
-        }
-    }
-
-    function renderLinks() {
-        if (links.length === 0) {
+    const manager = createShareLinkListManager({
+        signal,
+        onLoading(text) {
+            clearMessage(message);
+            loadError.hidden = true;
+            loadErrorText.textContent = '';
+            retryButton.disabled = true;
+            empty.hidden = true;
+            tableWrap.hidden = true;
+            tbody.replaceChildren();
+            status.hidden = false;
+            status.textContent = text;
+        },
+        onLinks(links) {
+            status.hidden = true;
+            loadError.hidden = true;
+            empty.hidden = true;
+            tableWrap.hidden = false;
+            tbody.replaceChildren(...links.map(buildShareLinkRow));
+        },
+        onEmpty() {
+            status.hidden = true;
             tbody.replaceChildren();
             tableWrap.hidden = true;
             empty.hidden = false;
-            return;
-        }
-        empty.hidden = true;
-        tableWrap.hidden = false;
-        tbody.replaceChildren(...links.map(buildShareLinkRow));
-        syncBusyState();
-    }
+        },
+        onLoadError(errorText) {
+            status.hidden = true;
+            empty.hidden = true;
+            tableWrap.hidden = true;
+            tbody.replaceChildren();
+            loadErrorText.textContent = errorText;
+            loadError.hidden = false;
+            retryButton.disabled = false;
+        },
+        onFeedback(text, kind) {
+            showMessage(message, text, kind);
+        },
+        onClearFeedback() {
+            clearMessage(message);
+        },
+        onBusyChange({busy, deletingId}) {
+            for (const row of tbody.querySelectorAll('tr[data-share-link-id]')) {
+                const pending = deletingId !== null
+                    && row.getAttribute('data-share-link-id') === String(deletingId);
+                const deleteButton = row.querySelector('.profile-share-links-delete');
+                if (deleteButton !== null) {
+                    deleteButton.disabled = busy;
+                }
+                const copyButton = row.querySelector('.profile-share-links-copy');
+                if (copyButton !== null) {
+                    copyButton.disabled = pending;
+                }
+                row.classList.toggle('profile-share-links-row--pending', pending);
+                if (pending) {
+                    row.setAttribute('aria-busy', 'true');
+                } else {
+                    row.removeAttribute('aria-busy');
+                }
+            }
+        },
+    });
 
     function buildShareLinkRow(link) {
-        const displayName = link.name === null ? 'Unnamed' : link.name;
-        const validity = link.permanent || link.expiresAt === null
-            ? 'Permanent'
-            : formatShareLinkTimestamp(link.expiresAt);
-        const lastUsed = link.lastUsedAt === null
-            ? 'Never'
-            : formatShareLinkTimestamp(link.lastUsedAt);
-        const urlInput = el('input', {
-            className: 'field-input profile-share-links-url',
-            attributes: {
-                type: 'text',
-                readonly: 'readonly',
-                spellcheck: 'false',
-                'aria-label': `Share link URL for ${displayName}`,
-                'data-share-link-id': String(link.id),
-            },
+        const displayName = shareLinkDisplayName(link);
+        const validity = shareLinkValidityLabel(link);
+        const lastUsed = shareLinkLastUsedLabel(link);
+        const {copyButton, deleteButton} = createShareLinkActionButtons(link, manager, {
+            copyClassName: 'button profile-share-links-copy',
+            deleteClassName: 'button button--danger profile-share-links-delete',
         });
-        urlInput.value = absoluteShareLinkUrl(link.url);
-        const copyButton = el('button', {
-            className: 'button profile-share-links-copy',
-            attributes: {type: 'button', 'data-share-link-id': String(link.id)},
-            children: 'Copy',
-        });
-        const deleteButton = el('button', {
-            className: 'button button--danger profile-share-links-delete',
-            attributes: {type: 'button', 'data-share-link-id': String(link.id)},
-            children: 'Delete',
-        });
-        copyButton.addEventListener('click', () => {
-            void copyLink(link);
-        });
-        deleteButton.addEventListener('click', () => {
-            void confirmAndDelete(link);
-        });
+        const urlInput = createShareLinkUrlInput(link, 'field-input profile-share-links-url');
 
         return el('tr', {
             attributes: {'data-share-link-id': String(link.id)},
@@ -859,128 +844,11 @@ function createShareLinksSection({signal}) {
         });
     }
 
-    async function loadShareLinks() {
-        if (isStale() || loading) {
-            return;
-        }
-        loading = true;
-        const requestVersion = ++loadVersion;
-        clearMessage(message);
-        loadError.hidden = true;
-        loadErrorText.textContent = '';
-        retryButton.disabled = true;
-        empty.hidden = true;
-        tableWrap.hidden = true;
-        tbody.replaceChildren();
-        status.hidden = false;
-        status.textContent = 'Loading share links…';
-        try {
-            const loaded = await fetchShareLinks(signal);
-            if (isStale() || requestVersion !== loadVersion) {
-                return;
-            }
-            links = loaded;
-            status.hidden = true;
-            renderLinks();
-        } catch (error) {
-            if (isStale() || isAbortError(error) || requestVersion !== loadVersion) {
-                return;
-            }
-            links = [];
-            status.hidden = true;
-            empty.hidden = true;
-            tableWrap.hidden = true;
-            tbody.replaceChildren();
-            loadErrorText.textContent = messageForStatus(error?.status ?? 0);
-            loadError.hidden = false;
-            retryButton.disabled = false;
-        } finally {
-            loading = false;
-        }
-    }
-
-    async function copyLink(link) {
-        if (isStale() || (deletingId !== null && deletingId === link.id)) {
-            return;
-        }
-        let copied = false;
-        try {
-            copied = await copyToClipboard(absoluteShareLinkUrl(link.url));
-        } catch {
-            copied = false;
-        }
-        if (isStale()) {
-            return;
-        }
-        if (copied) {
-            showMessage(message, 'Link copied.', 'success');
-        } else {
-            showMessage(message, 'Could not copy link.', 'error');
-        }
-    }
-
-    async function confirmAndDelete(link) {
-        if (isStale() || loading || confirmingDelete || deletingId !== null) {
-            return;
-        }
-        confirmingDelete = true;
-        syncBusyState();
-        let dialog = null;
-        let confirmed = false;
-        try {
-            dialog = createConfirmDialog({
-                message: 'Delete this share link? Anyone using it will lose access immediately.',
-                confirmLabel: 'Delete',
-                cancelLabel: 'Keep link',
-            });
-            activeConfirmDialog = dialog;
-            confirmed = await dialog.result;
-        } finally {
-            if (dialog !== null && activeConfirmDialog === dialog) {
-                activeConfirmDialog = null;
-            }
-            confirmingDelete = false;
-            if (!isStale()) {
-                syncBusyState();
-            }
-        }
-        if (!confirmed || isStale()) {
-            return;
-        }
-
-        clearMessage(message);
-        const requestVersion = loadVersion;
-        deletingId = link.id;
-        syncBusyState();
-        let removed = false;
-        try {
-            await deleteShareLink(link.id, {signal});
-            removed = true;
-        } catch (error) {
-            if (error?.status === 404) {
-                removed = true;
-            } else if (!isStale() && !isAbortError(error)) {
-                showMessage(message, messageForStatus(error?.status ?? 0));
-            }
-        } finally {
-            deletingId = null;
-            if (!isStale() && requestVersion === loadVersion) {
-                syncBusyState();
-            }
-        }
-        if (!removed || isStale() || requestVersion !== loadVersion) {
-            return;
-        }
-        links = links.filter((entry) => entry.id !== link.id);
-        renderLinks();
-        showMessage(message, 'Share link deleted.', 'success');
-    }
-
     retryButton.addEventListener('click', () => {
-        void loadShareLinks();
+        void manager.load();
     });
 
-    return {element, load: loadShareLinks};
+    return {element, load: () => manager.load()};
 }
 
 function createWebAuthnSection({session, signal, credentialProvider}) {

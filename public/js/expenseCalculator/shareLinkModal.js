@@ -14,14 +14,20 @@ import {
     setFieldErrors,
     showMessage,
 } from '../forms.js';
-import {createConfirmDialog, createModal} from '../modal.js';
+import {createModal} from '../modal.js';
 import {
-    absoluteShareLinkUrl,
-    copyToClipboard,
+    createShareLinkActionButtons,
+    createShareLinkListManager,
+    createShareLinkUrlInput,
+    SHARE_LINK_LOADING_MESSAGE,
+} from '../shareLinkList.js';
+import {
     createShareLink,
-    deleteShareLink,
-    fetchShareLinks,
     formatShareLinkTimestamp,
+    SHARE_LINK_LABELS,
+    shareLinkDisplayName,
+    shareLinkLastUsedLabel,
+    shareLinkValidityLabel,
 } from '../shareLinks.js';
 import {LIMITS, validateShareLinkName} from '../validation.js';
 
@@ -58,7 +64,7 @@ export function openShareLinkModal({
     const listStatus = el('p', {
         className: 'expense-calculator-share-link-status',
         attributes: {role: 'status'},
-        children: 'Loading share links…',
+        children: SHARE_LINK_LOADING_MESSAGE,
     });
     const listEmpty = el('p', {
         className: 'expense-calculator-share-link-empty',
@@ -145,30 +151,62 @@ export function openShareLinkModal({
     const modal = createModal({content: panel, labelledBy: titleId});
 
     let closed = false;
-    let links = [];
-    let listVersion = 0;
     let submitting = false;
-    let deletingId = null;
-    let confirmingDelete = false;
-    let activeConfirmDialog = null;
+
+    const manager = createShareLinkListManager({
+        signal,
+        isStale,
+        filter: (link) => link.page === PAGE_KEY && link.parameters.calculation === calculationKey,
+        isExternallyBusy: () => submitting,
+        onLoading(text) {
+            clearMessage(listMessage);
+            listStatus.hidden = false;
+            listStatus.textContent = text;
+            listEmpty.hidden = true;
+            linkList.hidden = true;
+            linkList.replaceChildren();
+        },
+        onLinks(links) {
+            clearMessage(listMessage);
+            listStatus.hidden = true;
+            listEmpty.hidden = true;
+            linkList.hidden = false;
+            linkList.replaceChildren(...links.map(buildLinkItem));
+        },
+        onEmpty() {
+            listStatus.hidden = true;
+            linkList.hidden = true;
+            linkList.replaceChildren();
+            listEmpty.hidden = false;
+        },
+        onLoadError(errorText) {
+            listStatus.hidden = true;
+            listEmpty.hidden = true;
+            linkList.hidden = true;
+            linkList.replaceChildren();
+            showMessage(listMessage, errorText);
+        },
+        onFeedback(text, kind) {
+            showMessage(feedbackMessage, text, kind);
+        },
+        onClearFeedback() {
+            clearMessage(feedbackMessage);
+        },
+        onBusyChange({busy}) {
+            generateButton.disabled = busy;
+            for (const button of linkList.querySelectorAll('.expense-calculator-share-link-delete')) {
+                button.disabled = busy;
+            }
+        },
+    });
 
     function handleAbort() {
         modal.close();
     }
 
-    function closeActiveConfirmDialog() {
-        if (activeConfirmDialog === null) {
-            return;
-        }
-        const dialog = activeConfirmDialog;
-        activeConfirmDialog = null;
-        dialog.close();
-    }
-
     modal.element.addEventListener('modalclose', () => {
         closed = true;
-        listVersion++;
-        closeActiveConfirmDialog();
+        manager.dispose();
         if (signal !== null) {
             signal.removeEventListener('abort', handleAbort);
         }
@@ -189,120 +227,27 @@ export function openShareLinkModal({
         }
     }
     if (!closed) {
-        void loadLinks();
+        void manager.load();
     }
 
     return {element: modal.element, close: modal.close};
 
-    function syncBusyState() {
-        const busy = submitting || deletingId !== null || confirmingDelete;
-        generateButton.disabled = busy;
-        for (const button of linkList.querySelectorAll('.expense-calculator-share-link-delete')) {
-            button.disabled = busy;
-        }
-    }
-
-    async function loadLinks() {
-        if (closed || isStale() || signal?.aborted === true) {
-            return;
-        }
-        const requestVersion = ++listVersion;
-        clearMessage(listMessage);
-        listStatus.hidden = false;
-        listStatus.textContent = 'Loading share links…';
-        listEmpty.hidden = true;
-        linkList.hidden = true;
-        linkList.replaceChildren();
-        try {
-            const loaded = await fetchShareLinks(signal);
-            if (closed
-                || isStale()
-                || signal?.aborted === true
-                || requestVersion !== listVersion) {
-                return;
-            }
-            links = loaded.filter((link) => (
-                link.page === PAGE_KEY
-                && link.parameters.calculation === calculationKey
-            ));
-            listStatus.hidden = true;
-            renderLinks();
-        } catch (error) {
-            if (closed
-                || isStale()
-                || signal?.aborted === true
-                || requestVersion !== listVersion
-                || isAbortError(error)) {
-                return;
-            }
-            listStatus.hidden = true;
-            listEmpty.hidden = true;
-            linkList.hidden = true;
-            linkList.replaceChildren();
-            showMessage(listMessage, messageForStatus(error?.status ?? 0));
-        }
-    }
-
-    function renderLinks() {
-        if (links.length === 0) {
-            linkList.hidden = true;
-            linkList.replaceChildren();
-            listEmpty.hidden = false;
-            syncBusyState();
-            return;
-        }
-        listEmpty.hidden = true;
-        linkList.hidden = false;
-        linkList.replaceChildren(...links.map(buildLinkItem));
-        syncBusyState();
-    }
-
     function buildLinkItem(link) {
-        const displayName = link.name === null ? 'Unnamed' : link.name;
-        const absoluteUrl = absoluteShareLinkUrl(link.url);
-        const copyButton = el('button', {
-            className: 'button expense-calculator-share-link-copy',
-            attributes: {type: 'button', 'data-share-link-id': String(link.id)},
-            children: 'Copy',
+        const displayName = shareLinkDisplayName(link);
+        const {copyButton, deleteButton} = createShareLinkActionButtons(link, manager, {
+            copyClassName: 'button expense-calculator-share-link-copy',
+            deleteClassName: 'button button--danger expense-calculator-share-link-delete',
         });
-        const deleteButton = el('button', {
-            className: 'button button--danger expense-calculator-share-link-delete',
-            attributes: {type: 'button', 'data-share-link-id': String(link.id)},
-            children: 'Delete',
-        });
-        copyButton.addEventListener('click', () => {
-            void copyLink(link);
-        });
-        deleteButton.addEventListener('click', () => {
-            void confirmAndDelete(link);
-        });
-
-        const validity = link.permanent
-            ? 'Permanent'
-            : formatShareLinkTimestamp(link.expiresAt);
-        const lastUsed = link.lastUsedAt === null
-            ? 'Never'
-            : formatShareLinkTimestamp(link.lastUsedAt);
         const meta = el('dl', {
             className: 'expense-calculator-share-link-meta',
             children: [
-                createMetaItem('created', 'Created', formatShareLinkTimestamp(link.createdAt)),
-                createMetaItem('validity', 'Validity', validity),
-                createMetaItem('lastUsed', 'Last used', lastUsed),
-                createMetaItem('useCount', 'Use count', String(link.useCount)),
+                createMetaItem('created', SHARE_LINK_LABELS.created, formatShareLinkTimestamp(link.createdAt)),
+                createMetaItem('validity', SHARE_LINK_LABELS.validity, shareLinkValidityLabel(link)),
+                createMetaItem('lastUsed', SHARE_LINK_LABELS.lastUsed, shareLinkLastUsedLabel(link)),
+                createMetaItem('useCount', SHARE_LINK_LABELS.useCount, String(link.useCount)),
             ],
         });
-        const urlInput = el('input', {
-            className: 'field-input expense-calculator-share-link-url',
-            attributes: {
-                type: 'text',
-                readonly: 'readonly',
-                spellcheck: 'false',
-                'aria-label': `Share link URL for ${displayName}`,
-                'data-share-link-id': String(link.id),
-            },
-        });
-        urlInput.value = absoluteUrl;
+        const urlInput = createShareLinkUrlInput(link, 'field-input expense-calculator-share-link-url');
 
         return el('li', {
             className: 'expense-calculator-share-link-item',
@@ -328,12 +273,7 @@ export function openShareLinkModal({
     }
 
     async function submitGenerate() {
-        if (closed
-            || isStale()
-            || signal?.aborted === true
-            || submitting
-            || deletingId !== null
-            || confirmingDelete) {
+        if (closed || isStale() || signal?.aborted === true || manager.isBusy()) {
             return;
         }
         clearMessage(feedbackMessage);
@@ -355,20 +295,14 @@ export function openShareLinkModal({
         }
 
         submitting = true;
-        syncBusyState();
+        manager.refreshBusyState();
         try {
             const created = await createShareLink(payload);
             if (closed || isStale() || signal?.aborted === true) {
                 return;
             }
-            if (created.page === PAGE_KEY && created.parameters.calculation === calculationKey) {
-                listVersion++;
-                clearMessage(listMessage);
-                listStatus.hidden = true;
-                links = [created, ...links.filter((link) => link.id !== created.id)];
-                renderLinks();
-            } else {
-                await loadLinks();
+            if (!manager.addLink(created)) {
+                await manager.load({force: true});
             }
             nameField.input.value = '';
             setFieldErrors({shareLinkName: nameField}, {shareLinkName: null});
@@ -382,89 +316,8 @@ export function openShareLinkModal({
         } finally {
             submitting = false;
             if (!closed && !isStale()) {
-                syncBusyState();
+                manager.refreshBusyState();
             }
-        }
-    }
-
-    async function confirmAndDelete(link) {
-        if (closed
-            || isStale()
-            || signal?.aborted === true
-            || submitting
-            || deletingId !== null
-            || confirmingDelete) {
-            return;
-        }
-        confirmingDelete = true;
-        syncBusyState();
-        let confirmed = false;
-        let dialog = null;
-        try {
-            dialog = createConfirmDialog({
-                message: 'Delete this share link? Anyone using it will lose access immediately.',
-                confirmLabel: 'Delete',
-                cancelLabel: 'Keep link',
-            });
-            activeConfirmDialog = dialog;
-            confirmed = await dialog.result;
-        } finally {
-            if (dialog !== null && activeConfirmDialog === dialog) {
-                activeConfirmDialog = null;
-            }
-            confirmingDelete = false;
-            if (!closed && !isStale()) {
-                syncBusyState();
-            }
-        }
-        if (!confirmed || closed || isStale() || signal?.aborted === true) {
-            return;
-        }
-
-        clearMessage(feedbackMessage);
-        deletingId = link.id;
-        syncBusyState();
-        let removed = false;
-        try {
-            await deleteShareLink(link.id);
-            removed = true;
-        } catch (error) {
-            if (error?.status === 404) {
-                removed = true;
-            } else if (!closed
-                && !isStale()
-                && signal?.aborted !== true
-                && !isAbortError(error)) {
-                showMessage(feedbackMessage, messageForStatus(error?.status ?? 0));
-            }
-        } finally {
-            deletingId = null;
-            if (!closed && !isStale()) {
-                syncBusyState();
-            }
-        }
-        if (!removed || closed || isStale() || signal?.aborted === true) {
-            return;
-        }
-        links = links.filter((entry) => entry.id !== link.id);
-        renderLinks();
-        showMessage(feedbackMessage, 'Share link deleted.', 'success');
-    }
-
-    async function copyLink(link) {
-        let copied = false;
-        try {
-            copied = await copyToClipboard(absoluteShareLinkUrl(link.url));
-        } catch {
-            copied = false;
-        }
-        if (closed || isStale() || signal?.aborted === true) {
-            return;
-        }
-        if (copied) {
-            showMessage(feedbackMessage, 'Link copied.', 'success');
-        } else {
-            showMessage(feedbackMessage, 'Could not copy link.', 'error');
         }
     }
 }

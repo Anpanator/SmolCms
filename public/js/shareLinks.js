@@ -165,6 +165,38 @@ export function formatShareLinkTimestamp(value) {
     return typeof value === 'string' ? value.trim() : '';
 }
 
+/** Shared display labels for owner-side share-link lists. */
+export const SHARE_LINK_LABELS = Object.freeze({
+    unnamed: 'Unnamed',
+    permanent: 'Permanent',
+    never: 'Never',
+    created: 'Created',
+    validity: 'Validity',
+    lastUsed: 'Last used',
+    useCount: 'Use count',
+});
+
+/** Display name for a share link, falling back to `Unnamed`. */
+export function shareLinkDisplayName(link) {
+    return link?.name ?? SHARE_LINK_LABELS.unnamed;
+}
+
+/** Validity display text for a share link. */
+export function shareLinkValidityLabel(link) {
+    if (link?.permanent === true || link?.expiresAt === null) {
+        return SHARE_LINK_LABELS.permanent;
+    }
+    return formatShareLinkTimestamp(link?.expiresAt);
+}
+
+/** Last-used display text for a share link. */
+export function shareLinkLastUsedLabel(link) {
+    if (link?.lastUsedAt === null || link?.lastUsedAt === undefined) {
+        return SHARE_LINK_LABELS.never;
+    }
+    return formatShareLinkTimestamp(link.lastUsedAt);
+}
+
 /**
  * Copies text through the Clipboard API. Resolves to true on success and false
  * when the API is unavailable or rejects, never rejecting itself.

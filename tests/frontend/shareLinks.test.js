@@ -16,7 +16,11 @@ import {
     formatShareLinkTimestamp,
     normalizeShareLink,
     normalizeShareLinksResponse,
+    SHARE_LINK_LABELS,
+    shareLinkDisplayName,
+    shareLinkLastUsedLabel,
     shareLinkTargetLabel,
+    shareLinkValidityLabel,
 } from '../../public/js/shareLinks.js';
 
 const TOKEN = `${'a'.repeat(32)}.${'b'.repeat(64)}`;
@@ -252,6 +256,27 @@ export function testShareLinkTargetLabelAndTimestampFormatting() {
     assertEqual(shareLinkTargetLabel(null), 'Unknown target');
     assertEqual(formatShareLinkTimestamp(' 2026-12-30 10:00:00 '), '2026-12-30 10:00:00');
     assertEqual(formatShareLinkTimestamp(null), '');
+}
+
+export function testShareLinkDisplayLabels() {
+    assertTrue(Object.isFrozen(SHARE_LINK_LABELS));
+    assertEqual(SHARE_LINK_LABELS.created, 'Created');
+    assertEqual(SHARE_LINK_LABELS.validity, 'Validity');
+    assertEqual(SHARE_LINK_LABELS.lastUsed, 'Last used');
+    assertEqual(SHARE_LINK_LABELS.useCount, 'Use count');
+    assertEqual(shareLinkDisplayName({name: 'Family budget'}), 'Family budget');
+    assertEqual(shareLinkDisplayName({name: null}), 'Unnamed');
+    assertEqual(shareLinkDisplayName({}), 'Unnamed');
+    assertEqual(
+        shareLinkValidityLabel({permanent: false, expiresAt: ' 2026-12-30 10:00:00 '}),
+        '2026-12-30 10:00:00',
+    );
+    assertEqual(shareLinkValidityLabel({permanent: true, expiresAt: null}), 'Permanent');
+    assertEqual(shareLinkValidityLabel({permanent: false, expiresAt: null}), 'Permanent');
+    assertEqual(shareLinkValidityLabel({permanent: true, expiresAt: '2026-12-30 10:00:00'}), 'Permanent');
+    assertEqual(shareLinkLastUsedLabel({lastUsedAt: ' 2026-12-29 08:30:00 '}), '2026-12-29 08:30:00');
+    assertEqual(shareLinkLastUsedLabel({lastUsedAt: null}), 'Never');
+    assertEqual(shareLinkLastUsedLabel({}), 'Never');
 }
 
 export async function testCopyToClipboardHandlesSuccessFailureAndMissingApi() {

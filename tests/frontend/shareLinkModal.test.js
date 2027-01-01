@@ -1221,3 +1221,38 @@ export async function testAbortSignalClosesModalAndPreventsUpdates() {
         restore();
     }
 }
+
+export async function testAbortDuringPendingDeleteKeepsRowAndIgnoresResponse() {
+    const controller = new AbortController();
+    const pendingDelete = deferred();
+    const deletes = [];
+    const mounted = await loadView(baseHandler({
+        shareLinks: () => ({status: 200, body: {shareLinks: [makeShareLink({id: 11})]}}),
+        delete: (id, _parsed, options) => {
+            deletes.push({id, options});
+            return pendingDelete.promise;
+        },
+    }), {signal: controller.signal});
+    const {view, restore} = mounted;
+    try {
+        await openFirstCalculation(mounted);
+        const modal = openModalFromView(view);
+        await settle();
+        linkItem(modal, 11).querySelector('.expense-calculator-share-link-delete').click();
+        confirmDialog().confirmButton.click();
+        await settle(5);
+        assertEqual(deletes.length, 1);
+        assertEqual(deletes[0].id, 11);
+        assertEqual(deletes[0].options.signal, controller.signal, 'deletes should forward the view signal');
+
+        controller.abort();
+        await settle();
+        assertEqual(shareModal(), null, 'abort should close the share modal');
+        pendingDelete.resolve({status: 204, body: null});
+        await settle(40);
+        assertTrue(linkItem(modal, 11) !== null, 'an aborted delete must not remove the row');
+        assertTrue(actionFeedback(modal).hidden, 'an aborted delete must not show feedback');
+    } finally {
+        restore();
+    }
+}
