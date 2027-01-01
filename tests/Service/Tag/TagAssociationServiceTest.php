@@ -48,6 +48,12 @@ class TagAssociationServiceTest extends FunctionalTestCase
     #[Autowire]
     private UserTagUsageService $userTagUsageService;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->createUserFixture('tag-association-default-' . bin2hex(random_bytes(4)), 'Tag Association Uploader');
+    }
+
     public function testAddTagsToImageWithChangesDoesNotCreateUnknownTagsAndReportsNewAssociations(): void
     {
         $image = ImageTestUtils::createImageEntity(

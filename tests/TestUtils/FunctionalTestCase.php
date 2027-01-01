@@ -7,7 +7,6 @@ namespace SmolCms\TestUtils;
 
 use DateTime;
 use PDO;
-use Pdo\Sqlite;
 use ReflectionObject;
 use SmolCms\Config\CoreServiceConfiguration;
 use SmolCms\Data\Business\Service;
@@ -24,6 +23,7 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Authentication\PasswordService;
 use SmolCms\Service\Core\ApplicationCore;
 use SmolCms\Service\Core\ContextService;
+use SmolCms\Service\Core\DatabaseConnection;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\Core\ServiceBuilder;
 use SmolCms\Service\Core\Startup\RestrictDirectoryAccessStartupAction;
@@ -57,7 +57,7 @@ class FunctionalTestCase extends SimpleTestCase
         self::registerTestServices(
             new Service(
                 identifier: PDO::class,
-                class: Sqlite::class,
+                class: DatabaseConnection::class,
                 parameters: [
                     'sqlite::memory:',
                 ]
@@ -105,15 +105,33 @@ class FunctionalTestCase extends SimpleTestCase
         $this->initAutowires();
     }
 
-    protected static function resetDatabaseSchema(): void
+    /**
+     * Runs a fixture mutation with SQLite foreign keys disabled, restoring the
+     * production default even when the callback throws. Use only for tests that
+     * deliberately construct legacy orphaned rows.
+     */
+    protected function withForeignKeysDisabled(callable $callback): mixed
     {
         $pdo = self::$serviceBuilder->getService(PDO::class);
-        // File-backed test connections enable SQLite foreign keys, which would
-        // reject dropping a referenced table during the per-test reset.
         $foreignKeysEnabled = (int)$pdo->query('PRAGMA foreign_keys')->fetchColumn() === 1;
         if ($foreignKeysEnabled) {
             $pdo->exec('PRAGMA foreign_keys = OFF');
         }
+        try {
+            return $callback();
+        } finally {
+            if ($foreignKeysEnabled) {
+                $pdo->exec('PRAGMA foreign_keys = ON');
+            }
+        }
+    }
+
+    protected static function resetDatabaseSchema(): void
+    {
+        $pdo = self::$serviceBuilder->getService(PDO::class);
+        // Foreign keys are enforced by default, matching production, but SQLite
+        // rejects dropping a referenced table while enforcement is active.
+        $pdo->exec('PRAGMA foreign_keys = OFF');
         try {
             $tableNames = $pdo->query(
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
@@ -124,9 +142,7 @@ class FunctionalTestCase extends SimpleTestCase
             }
             $pdo->exec(TestSchema::schemaSql());
         } finally {
-            if ($foreignKeysEnabled) {
-                $pdo->exec('PRAGMA foreign_keys = ON');
-            }
+            $pdo->exec('PRAGMA foreign_keys = ON');
         }
     }
 
@@ -325,5 +341,6 @@ class FunctionalTestCase extends SimpleTestCase
         $pdo = self::$serviceBuilder->getService(PDO::class);
         SqlHelper::registerSqliteFunctions($pdo);
         $pdo->exec(TestSchema::schemaSql());
+        $pdo->exec('PRAGMA foreign_keys = ON');
     }
 }

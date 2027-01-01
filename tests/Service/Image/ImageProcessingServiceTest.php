@@ -896,9 +896,12 @@ class ImageProcessingServiceTest extends FunctionalTestCase
 
     public function testProcessBatch_deletedUploader_keepsImageInReviewQueue(): void
     {
-        $entity = $this->createPendingImage(self::createTestImage(10, 10), ImageType::PNG, 987654321);
-
-        $processed = $this->testee->processBatch(10);
+        // A legacy orphaned uploader row can only be created and updated while
+        // foreign-key enforcement is disabled.
+        [$entity, $processed] = $this->withForeignKeysDisabled(function (): array {
+            $entity = $this->createPendingImage(self::createTestImage(10, 10), ImageType::PNG, 987654321);
+            return [$entity, $this->testee->processBatch(10)];
+        });
 
         self::assertSame(1, $processed);
         $reloaded = $this->imageEntityService->findOneById($entity->getId());

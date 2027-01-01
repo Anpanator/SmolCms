@@ -22,10 +22,12 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\LoginWithAccessLevel;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class ImageDeleteQueueControllerTest extends FunctionalTestCase
 {
     use LoginWithAccessLevel;
+    use UserFixtureTrait;
 
     #[Autowire]
     private ImageEntityService $imageEntityService;
@@ -40,6 +42,7 @@ class ImageDeleteQueueControllerTest extends FunctionalTestCase
     {
         parent::setUp();
         ImageTestUtils::cleanImageDirs();
+        $this->createUserFixture('delete-queue-default-' . bin2hex(random_bytes(4)), 'Delete Queue Uploader');
     }
 
     protected function tearDown(): void
@@ -152,17 +155,17 @@ class ImageDeleteQueueControllerTest extends FunctionalTestCase
     public function testQueueAction_ExcludesQueuedImagesFromTheReviewQueue(): void
     {
         $this->loginUserWithAccessLevel('review-queue-mod', 'Review Queue Mod', AccessLevel::MOD);
-        $visible = ImageTestUtils::createImageEntity(
+        $visible = $this->withForeignKeysDisabled(fn() => ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: 99999999,
             status: ImageStatus::PENDING_REVIEW,
-        );
-        ImageTestUtils::createImageEntity(
+        ));
+        $this->withForeignKeysDisabled(fn() => ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: 99999999,
             status: ImageStatus::PENDING_REVIEW,
             deletedAt: new DateTime('2026-10-20 09:00:00'),
-        );
+        ));
 
         $request = new Request(
             url: new Url(protocol: 'https', host: 'localhost', path: '/api/review/queue'),

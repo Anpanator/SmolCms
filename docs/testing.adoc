@@ -50,10 +50,12 @@ behavior tests so the suite stays an overview of invariants; the full
 Extend `SimpleTestCase` or `FunctionalTestCase`, not PHPUnit's `TestCase`.
 `SimpleTestCase` initializes `#[Mock(...)]` and `#[Stub(...)]` properties;
 overridden `setUp()` methods call `parent::setUp()`. `FunctionalTestCase` uses
-an in-memory SQLite database rebuilt for every test and exposes
-`simulateRequest()`, `loginUser()` (creates a `NOVICE` user), `#[Autowire]`,
-and `registerTestServices()` (call `parent::setUpBeforeClass()` first).
-Properties are typed `Type|MockObject`.
+an in-memory SQLite database backed by `DatabaseConnection` and rebuilt for
+every test, so foreign keys are enforced by default like production. Use
+`withForeignKeysDisabled()` only to build legacy orphan rows, and let it restore
+the default. It exposes `simulateRequest()`, `loginUser()` (creates a `NOVICE`
+user), `#[Autowire]`, and `registerTestServices()` (call
+`parent::setUpBeforeClass()` first). Properties are typed `Type|MockObject`.
 
 Build fixtures through entity services and shared helpers (`UserFixtureTrait`,
 `ProjectTaskFixtureTrait`, `ImageTestUtils`, `FileSystemTestUtils`,

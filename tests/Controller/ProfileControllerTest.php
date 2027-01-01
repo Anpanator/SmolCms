@@ -27,6 +27,7 @@ use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
+use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\WebAuthn\Base64Url;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
@@ -64,6 +65,9 @@ class ProfileControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private ApiKeyService $apiKeyService;
+
+    #[Autowire]
+    private TagService $tagService;
 
     #[Autowire]
     private Clock $clock;
@@ -106,7 +110,9 @@ class ProfileControllerTest extends FunctionalTestCase
         for ($index = 0; $index < 3; $index++) {
             $this->tagApprovalService->saveAsNew(new TagApprovalEntity(
                 id: null,
-                tagId: $index + 1,
+                tagId: $this->tagService->findOrCreateTagId(
+                    'profile-approved-' . $index . '-' . bin2hex(random_bytes(4)),
+                ),
                 userId: $userId,
                 created: new DateTime(),
             ));
@@ -507,9 +513,13 @@ class ProfileControllerTest extends FunctionalTestCase
             status: ImageStatus::PENDING,
             uploadDate: new DateTime('2026-10-20 12:00:00'),
         );
+        $otherUser = $this->createUserFixture(
+            'profile-uploads-other-' . bin2hex(random_bytes(5)),
+            'Profile Other Uploader',
+        );
         ImageTestUtils::createImageEntity(
             $this->imageEntityService,
-            userId: $userId + 100000,
+            userId: IdTestUtils::requireId($otherUser->getId()),
             status: ImageStatus::ACCEPTED,
             uploadDate: new DateTime('2026-10-21 12:00:00'),
             thumbFilename: ImageTestUtils::randomChecksum() . '.avif',
@@ -551,7 +561,9 @@ class ProfileControllerTest extends FunctionalTestCase
         for ($index = 0; $index < 2; $index++) {
             $this->tagApprovalService->saveAsNew(new TagApprovalEntity(
                 id: null,
-                tagId: $index + 1,
+                tagId: $this->tagService->findOrCreateTagId(
+                    'public-profile-approved-' . $index . '-' . bin2hex(random_bytes(4)),
+                ),
                 userId: $targetId,
                 created: new DateTime('2026-10-21 07:09:00'),
             ));

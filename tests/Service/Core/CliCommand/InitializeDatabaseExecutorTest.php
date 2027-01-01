@@ -38,12 +38,17 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
 
     private function dropTables(): void
     {
-        $tableNames = $this->pdo->query(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-        )->fetchAll(PDO::FETCH_COLUMN);
-        foreach ($tableNames as $tableName) {
-            $quoted = '"' . str_replace('"', '""', $tableName) . '"';
-            $this->pdo->exec("DROP TABLE IF EXISTS $quoted");
+        $this->pdo->exec('PRAGMA foreign_keys = OFF');
+        try {
+            $tableNames = $this->pdo->query(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            )->fetchAll(PDO::FETCH_COLUMN);
+            foreach ($tableNames as $tableName) {
+                $quoted = '"' . str_replace('"', '""', $tableName) . '"';
+                $this->pdo->exec("DROP TABLE IF EXISTS $quoted");
+            }
+        } finally {
+            $this->pdo->exec('PRAGMA foreign_keys = ON');
         }
     }
 

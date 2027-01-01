@@ -50,6 +50,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
     {
         parent::setUp();
         ImageTestUtils::cleanImageDirs();
+        $this->createUserFixture('image-review-default-' . bin2hex(random_bytes(4)), 'Review Default Uploader');
     }
 
     protected function tearDown(): void

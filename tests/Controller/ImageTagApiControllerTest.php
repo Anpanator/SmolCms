@@ -20,16 +20,24 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\LoginWithAccessLevel;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class ImageTagApiControllerTest extends FunctionalTestCase
 {
     use LoginWithAccessLevel;
+    use UserFixtureTrait;
 
     #[Autowire]
     private ImageEntityService $imageEntityService;
 
     #[Autowire]
     private TagAssociationService $tagAssociationService;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->createUserFixture('image-tag-api-default-' . bin2hex(random_bytes(4)), 'Image Tag API Uploader');
+    }
 
     public static function invalidPageProvider(): array
     {

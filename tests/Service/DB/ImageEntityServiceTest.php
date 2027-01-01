@@ -14,9 +14,13 @@ use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\IdTestUtils;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class ImageEntityServiceTest extends FunctionalTestCase
 {
+    use UserFixtureTrait;
+
     #[Autowire]
     private ImageEntityService $imageEntityService;
 
@@ -25,6 +29,20 @@ class ImageEntityServiceTest extends FunctionalTestCase
 
     #[Autowire]
     private TagAssociationService $tagAssociationService;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->createUploader('default');
+    }
+
+    private function createUploader(string $suffix): int
+    {
+        return IdTestUtils::requireId($this->createUserFixture(
+            'image-entity-' . $suffix . '-' . bin2hex(random_bytes(4)),
+            'Image Entity ' . ucfirst($suffix),
+        )->getId());
+    }
 
     private function makeEntity(
         ImageStatus $status = ImageStatus::PENDING,
@@ -422,8 +440,8 @@ class ImageEntityServiceTest extends FunctionalTestCase
 
     public function testVisibleImagePageAndCountMatchViewerStatusFilterAndPagination(): void
     {
-        $viewerId = 4321;
-        $otherUserId = 9876;
+        $viewerId = $this->createUploader('viewer');
+        $otherUserId = $this->createUploader('other');
         $markerTag = 'visible-page-' . bin2hex(random_bytes(4));
         $this->tagService->createTag($markerTag);
         $olderAccepted = $this->makeEntity(
@@ -494,8 +512,8 @@ class ImageEntityServiceTest extends FunctionalTestCase
 
     public function testFindRecentByUserFiltersStatusThumbnailAndUserOrdersNewestFirstAndAppliesLimit(): void
     {
-        $userId = 4321;
-        $otherUserId = 9876;
+        $userId = $this->createUploader('recent');
+        $otherUserId = $this->createUploader('recent-other');
         $olderAccepted = $this->makeEntity(
             status: ImageStatus::ACCEPTED,
             uploadDate: new DateTime('2026-01-01 12:00:00'),
@@ -629,7 +647,7 @@ class ImageEntityServiceTest extends FunctionalTestCase
 
     public function testVisibleAcceptedAndRecentQueriesExcludeQueuedImages(): void
     {
-        $viewerId = 7777;
+        $viewerId = $this->createUploader('queued-viewer');
         $markerTag = 'queued-images-' . bin2hex(random_bytes(4));
         $this->tagService->createTag($markerTag);
         $active = $this->makeEntity(
@@ -724,8 +742,8 @@ class ImageEntityServiceTest extends FunctionalTestCase
 
     public function testAccessibleNeighborIds_followIdOrderSkipInvisibleImagesAndRespectBoundaries(): void
     {
-        $viewerId = 5555;
-        $otherUserId = 6666;
+        $viewerId = $this->createUploader('neighbor-viewer');
+        $otherUserId = $this->createUploader('neighbor-other');
         $acceptedFirst = $this->makeEntity(
             status: ImageStatus::ACCEPTED,
             uploadDate: new DateTime('2026-02-01 10:00:00'),
@@ -818,7 +836,7 @@ class ImageEntityServiceTest extends FunctionalTestCase
 
     public function testRatingFilterSupportsExactEqualityForVisiblePagesAndCounts(): void
     {
-        $viewerId = 4444;
+        $viewerId = $this->createUploader('rating-viewer');
         $safe = $this->makeEntity(
             status: ImageStatus::ACCEPTED,
             uploadDate: new DateTime('2026-01-01 01:00:00'),

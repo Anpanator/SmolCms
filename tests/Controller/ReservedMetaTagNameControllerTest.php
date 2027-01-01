@@ -23,10 +23,12 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\LoginWithAccessLevel;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 final class ReservedMetaTagNameControllerTest extends FunctionalTestCase
 {
     use LoginWithAccessLevel;
+    use UserFixtureTrait;
 
     #[Autowire]
     private TagService $tagService;
@@ -39,6 +41,12 @@ final class ReservedMetaTagNameControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private ImageEntityService $imageEntityService;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->createUserFixture('reserved-meta-controller-default-' . bin2hex(random_bytes(4)), 'Reserved Meta Controller Uploader');
+    }
 
     public function testAllApiWritePathsRejectReservedMetaTagNames(): void
     {

@@ -245,7 +245,7 @@ class ShareLinkAccessServiceTest extends FunctionalTestCase
         self::assertInstanceOf(ResolvedShareLink::class, $this->resolve($ownerLink, $otherCalculationId, false));
         $this->assertUsage($ownerLink['id'], 0, null);
 
-        self::assertTrue($this->userService->deleteById($otherOwnerId));
+        self::assertTrue($this->withForeignKeysDisabled(fn() => $this->userService->deleteById($otherOwnerId)));
         self::assertNull($this->resolve($ownerLink, $otherCalculationId, true));
         $this->assertUsage($ownerLink['id'], 0, null);
 

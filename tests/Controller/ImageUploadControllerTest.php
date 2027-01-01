@@ -689,7 +689,7 @@ class ImageUploadControllerTest extends FunctionalTestCase
         $userData = $this->sessionService->getUserData();
         self::assertNotNull($userData);
         $apiKey = $this->apiKeyService->generateForUser($userData->id);
-        self::assertTrue($this->userService->deleteById($userData->id));
+        self::assertTrue($this->withForeignKeysDisabled(fn() => $this->userService->deleteById($userData->id)));
         $this->sessionService->destroySession();
         $this->sessionService->startSession();
 

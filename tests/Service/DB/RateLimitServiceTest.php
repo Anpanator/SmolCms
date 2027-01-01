@@ -11,9 +11,13 @@ use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\IdTestUtils;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class RateLimitServiceTest extends FunctionalTestCase
 {
+    use UserFixtureTrait;
+
     #[Autowire]
     private RateLimitService $rateLimitService;
 
@@ -209,7 +213,10 @@ class RateLimitServiceTest extends FunctionalTestCase
 
     public function testRecordReauthFailuresAndBlockedAttemptRecordEndpointReauthAudits(): void
     {
-        $userId = 42;
+        $userId = IdTestUtils::requireId($this->createUserFixture(
+            'rate-limit-reauth-' . bin2hex(random_bytes(4)),
+            'Rate Limit Reauth User',
+        )->getId());
         $clientAddress = '198.51.100.70';
         $userKey = 'reauth:user:' . $userId . ':' . bin2hex(random_bytes(4));
         $clientKey = 'reauth:client:' . $clientAddress . ':' . bin2hex(random_bytes(4));
@@ -252,7 +259,10 @@ class RateLimitServiceTest extends FunctionalTestCase
 
     public function testRecordReauthFailuresRollsBackCountersAndAuditWhenAuditWriteFails(): void
     {
-        $userId = 77;
+        $userId = IdTestUtils::requireId($this->createUserFixture(
+            'rate-limit-reauth-rollback-' . bin2hex(random_bytes(4)),
+            'Rate Limit Reauth Rollback User',
+        )->getId());
         $key = 'reauth:rollback:' . bin2hex(random_bytes(4));
         $this->pdo->exec(
             "CREATE TRIGGER fail_audit_insert BEFORE INSERT ON audit_log

@@ -25,10 +25,12 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\LoginWithAccessLevel;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class ImageApiControllerTest extends FunctionalTestCase
 {
     use LoginWithAccessLevel;
+    use UserFixtureTrait;
 
     #[Autowire]
     private ImageEntityService $imageEntityService;
@@ -49,6 +51,7 @@ class ImageApiControllerTest extends FunctionalTestCase
     {
         parent::setUp();
         ImageTestUtils::cleanImageDirs();
+        $this->createUserFixture('image-api-default-' . bin2hex(random_bytes(4)), 'Image API Uploader');
     }
 
     protected function tearDown(): void
@@ -264,7 +267,7 @@ class ImageApiControllerTest extends FunctionalTestCase
         $this->tagService->createTag($markerTag);
         $pending = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
-            userId: $sessionUser->id + 1000,
+            userId: 1,
             status: ImageStatus::PENDING_REVIEW,
             uploadDate: new DateTime('2026-10-19 10:00:00'),
         );

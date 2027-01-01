@@ -16,9 +16,12 @@ use SmolCms\Service\Tag\TagService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class TagQueryServiceTest extends FunctionalTestCase
 {
+    use UserFixtureTrait;
+
     #[Autowire]
     private TagQueryService $tagQueryService;
 
@@ -36,15 +39,16 @@ class TagQueryServiceTest extends FunctionalTestCase
 
     public function testSuggestionsAndBrowseOrderByUsageAndApplyCaseInsensitivePartialMatch(): void
     {
+        $uploader = $this->createUserFixture('tag-query-uploader-' . bin2hex(random_bytes(4)), 'Tag Query Uploader');
         $image1 = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
-            userId: 1,
+            userId: $uploader->getId(),
             status: ImageStatus::ACCEPTED,
             uploadDate: new DateTime('2026-10-02 10:00:00'),
         );
         $image2 = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
-            userId: 1,
+            userId: $uploader->getId(),
             status: ImageStatus::ACCEPTED,
             uploadDate: new DateTime('2026-10-02 11:00:00'),
         );

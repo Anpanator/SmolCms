@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\DB;
 
 use DateTime;
-use PDO;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Persistence\ShareLinkEntity;
 use SmolCms\Data\Persistence\UserEntity;
@@ -21,15 +20,6 @@ class ShareLinkEntityServiceTest extends FunctionalTestCase
 
     #[Autowire]
     private ShareLinkEntityService $shareLinkService;
-
-    #[Autowire]
-    private PDO $pdo;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        $this->pdo->exec('PRAGMA foreign_keys = ON');
-    }
 
     public function testRoundTripUpdateAndLookups(): void
     {
@@ -193,7 +183,6 @@ class ShareLinkEntityServiceTest extends FunctionalTestCase
             publicId: str_repeat('d', 32),
         );
 
-        $this->pdo->exec('PRAGMA foreign_keys = ON');
         self::assertTrue($this->fixtureUserService->deleteById($ownerId));
 
         self::assertNull($this->shareLinkService->findOneById(IdTestUtils::requireId($link->getId())));

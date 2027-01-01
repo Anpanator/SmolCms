@@ -42,6 +42,7 @@ class ImageRatingVisibilityTest extends FunctionalTestCase
     {
         parent::setUp();
         ImageTestUtils::cleanImageDirs();
+        $this->createUserFixture('rating-visibility-default-' . bin2hex(random_bytes(4)), 'Rating Visibility Uploader');
     }
 
     protected function tearDown(): void
@@ -70,7 +71,7 @@ class ImageRatingVisibilityTest extends FunctionalTestCase
         ] as $label => [$rating, $uploadDate]) {
             $image = ImageTestUtils::createImageEntity(
                 $this->imageEntityService,
-                userId: 777,
+                userId: 1,
                 status: ImageStatus::ACCEPTED,
                 uploadDate: new DateTime($uploadDate),
                 rating: $rating,
@@ -195,7 +196,7 @@ class ImageRatingVisibilityTest extends FunctionalTestCase
             $downloadFilename = ImageTestUtils::storedFileName('rating-download-' . $label, 'jpeg');
             $image = ImageTestUtils::createImageEntity(
                 $this->imageEntityService,
-                userId: 777,
+                userId: 1,
                 status: ImageStatus::ACCEPTED,
                 sampleFilename: $sampleFilename,
                 downloadFilename: $downloadFilename,

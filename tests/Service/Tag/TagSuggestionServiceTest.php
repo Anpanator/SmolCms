@@ -49,12 +49,6 @@ class TagSuggestionServiceTest extends FunctionalTestCase
     #[Autowire]
     private PDO $pdo;
 
-    protected function setUp(): void
-    {
-        parent::setUp();
-        $this->pdo->exec('PRAGMA foreign_keys = ON');
-    }
-
     public function testCreateSuggestionsNormalizesDuplicatesAndMapsQueueEntries(): void
     {
         $user = $this->createUserFixture('suggestion-queue-' . bin2hex(random_bytes(4)), 'Suggestion Author');

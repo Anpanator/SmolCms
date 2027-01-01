@@ -24,10 +24,12 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\LoginWithAccessLevel;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class TagSuggestionControllerTest extends FunctionalTestCase
 {
     use LoginWithAccessLevel;
+    use UserFixtureTrait;
 
     #[Autowire]
     private ImageEntityService $imageEntityService;
@@ -49,6 +51,12 @@ class TagSuggestionControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private AuditLogQueryService $auditLogQueryService;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->createUserFixture('tag-suggestion-default-' . bin2hex(random_bytes(4)), 'Tag Suggestion Uploader');
+    }
 
     public function testCreateSuggestionsRequiresFellowNormalizesAndSkipsDuplicatesAndRealTags(): void
     {

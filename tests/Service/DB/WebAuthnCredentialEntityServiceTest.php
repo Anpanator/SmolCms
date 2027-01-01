@@ -30,12 +30,6 @@ class WebAuthnCredentialEntityServiceTest extends FunctionalTestCase
     #[Autowire]
     private PDO $pdo;
 
-    protected function setUp(): void
-    {
-        parent::setUp();
-        $this->pdo->exec('PRAGMA foreign_keys = ON');
-    }
-
     public function testRoundTripUpdateAndLookups(): void
     {
         $owner = $this->createCredentialUser('owner');

@@ -11,29 +11,41 @@ use SmolCms\Service\Tag\UserTagUsageService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class UserTagUsageServiceTest extends FunctionalTestCase
 {
+    use UserFixtureTrait;
+
     #[Autowire]
     private UserTagUsageService $userTagUsageService;
 
     #[Autowire]
     private TagService $tagService;
 
+    private function createUser(string $suffix): int
+    {
+        return IdTestUtils::requireId($this->createUserFixture(
+            'user-usage-' . $suffix . '-' . bin2hex(random_bytes(4)),
+            'User Usage ' . ucfirst($suffix),
+        )->getId());
+    }
+
     public function testAddIncrementsAndRemoveFloorsUsageWithoutChangingLastUsedAt(): void
     {
         $tagName = 'user-usage-' . bin2hex(random_bytes(4));
         $this->tagService->createTag($tagName);
+        $userId = $this->createUser('add');
 
-        $this->userTagUsageService->recordTagAdded(901, $tagName);
-        $this->userTagUsageService->recordTagAdded(901, $tagName);
-        $afterAdds = $this->userTagUsageService->findUsageForUserAndTag(901, $tagName);
+        $this->userTagUsageService->recordTagAdded($userId, $tagName);
+        $this->userTagUsageService->recordTagAdded($userId, $tagName);
+        $afterAdds = $this->userTagUsageService->findUsageForUserAndTag($userId, $tagName);
         self::assertNotNull($afterAdds);
         self::assertSame(2, $afterAdds->getUsageCount());
         self::assertNotNull($afterAdds->getLastUsedAt());
 
-        $this->userTagUsageService->recordTagRemoved(901, $tagName);
-        $afterFirstRemoval = $this->userTagUsageService->findUsageForUserAndTag(901, $tagName);
+        $this->userTagUsageService->recordTagRemoved($userId, $tagName);
+        $afterFirstRemoval = $this->userTagUsageService->findUsageForUserAndTag($userId, $tagName);
         self::assertNotNull($afterFirstRemoval);
         self::assertSame(1, $afterFirstRemoval->getUsageCount());
         self::assertSame(
@@ -41,9 +53,9 @@ class UserTagUsageServiceTest extends FunctionalTestCase
             $afterFirstRemoval->getLastUsedAt()?->format('Y-m-d H:i:s'),
         );
 
-        $this->userTagUsageService->recordTagRemoved(901, $tagName);
-        $this->userTagUsageService->recordTagRemoved(901, $tagName);
-        $afterFloor = $this->userTagUsageService->findUsageForUserAndTag(901, $tagName);
+        $this->userTagUsageService->recordTagRemoved($userId, $tagName);
+        $this->userTagUsageService->recordTagRemoved($userId, $tagName);
+        $afterFloor = $this->userTagUsageService->findUsageForUserAndTag($userId, $tagName);
         self::assertNotNull($afterFloor);
         self::assertSame(0, $afterFloor->getUsageCount());
         self::assertSame(
@@ -54,7 +66,7 @@ class UserTagUsageServiceTest extends FunctionalTestCase
 
     public function testRecentListExcludesRemovedTagsAndIncludesAttachedTags(): void
     {
-        $userId = 903;
+        $userId = $this->createUser('recent');
         $prefix = 'user-usage-recent-' . bin2hex(random_bytes(4)) . '-';
         $attachedTagNames = [];
         for ($index = 0; $index < 11; $index++) {
@@ -83,7 +95,7 @@ class UserTagUsageServiceTest extends FunctionalTestCase
 
     public function testRecentListIsOrderedByRecencyMayOverlapMostUsedAndExcludesRemovedTags(): void
     {
-        $userId = 905;
+        $userId = $this->createUser('recency');
         $prefix = 'user-usage-recency-' . bin2hex(random_bytes(4)) . '-';
         $overlapTagName = $prefix . 'overlap';
         $middleTagName = $prefix . 'middle';
@@ -115,21 +127,22 @@ class UserTagUsageServiceTest extends FunctionalTestCase
     {
         $tagName = 'user-usage-removed-' . bin2hex(random_bytes(4));
         $this->tagService->createTag($tagName);
+        $userId = $this->createUser('removed');
 
-        $this->userTagUsageService->recordTagRemoved(902, $tagName);
-        $usage = $this->userTagUsageService->findUsageForUserAndTag(902, $tagName);
+        $this->userTagUsageService->recordTagRemoved($userId, $tagName);
+        $usage = $this->userTagUsageService->findUsageForUserAndTag($userId, $tagName);
         self::assertNotNull($usage);
         self::assertSame(0, $usage->getUsageCount());
         self::assertNull($usage->getLastUsedAt());
 
-        $this->userTagUsageService->recordTagAdded(902, 'TAGME');
-        $this->userTagUsageService->recordTagRemoved(902, 'tagme');
-        self::assertNull($this->userTagUsageService->findUsageForUserAndTag(902, 'tagme'));
+        $this->userTagUsageService->recordTagAdded($userId, 'TAGME');
+        $this->userTagUsageService->recordTagRemoved($userId, 'tagme');
+        self::assertNull($this->userTagUsageService->findUsageForUserAndTag($userId, 'tagme'));
     }
 
     public function testQuickTagsExcludeTagmeEvenWhenAUsageRowExists(): void
     {
-        $userId = 904;
+        $userId = $this->createUser('tagme');
         $tagName = 'user-usage-tagme-exclusion-' . bin2hex(random_bytes(4));
         $this->tagService->createTag($tagName);
         $tagmeId = $this->tagService->findOrCreateTagId('tagme');

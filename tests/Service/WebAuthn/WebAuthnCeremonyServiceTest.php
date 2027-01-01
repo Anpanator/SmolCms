@@ -81,12 +81,6 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
         parent::tearDownAfterClass();
     }
 
-    protected function setUp(): void
-    {
-        parent::setUp();
-        $this->pdo->exec('PRAGMA foreign_keys = ON');
-    }
-
     protected function tearDown(): void
     {
         if (session_status() === PHP_SESSION_ACTIVE) {

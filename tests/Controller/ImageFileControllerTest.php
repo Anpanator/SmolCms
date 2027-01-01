@@ -20,10 +20,12 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\LoginWithAccessLevel;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class ImageFileControllerTest extends FunctionalTestCase
 {
     use LoginWithAccessLevel;
+    use UserFixtureTrait;
 
     private const SAMPLE_INTERNAL_PREFIX = '/internal/img/sample/';
     private const DOWNLOAD_INTERNAL_PREFIX = '/internal/img/dl/';
@@ -41,6 +43,7 @@ class ImageFileControllerTest extends FunctionalTestCase
     {
         parent::setUp();
         ImageTestUtils::cleanImageDirs();
+        $this->createUserFixture('image-file-default-' . bin2hex(random_bytes(4)), 'Image File Uploader');
     }
 
     protected function tearDown(): void

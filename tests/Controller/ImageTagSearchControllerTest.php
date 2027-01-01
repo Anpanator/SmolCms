@@ -26,10 +26,12 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\LoginWithAccessLevel;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 final class ImageTagSearchControllerTest extends FunctionalTestCase
 {
     use LoginWithAccessLevel;
+    use UserFixtureTrait;
 
     #[Autowire]
     private ImageEntityService $imageEntityService;
@@ -42,6 +44,12 @@ final class ImageTagSearchControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private SessionService $sessionService;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->createUserFixture('image-tag-search-default-' . bin2hex(random_bytes(4)), 'Image Tag Search Uploader');
+    }
 
     public function testAuthenticatedMetaFiltersCoverEveryMetaTagModifierSpacesAndNegation(): void
     {

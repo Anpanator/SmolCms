@@ -37,6 +37,12 @@ final class ReservedMetaTagNameTest extends FunctionalTestCase
     #[Autowire]
     private ImageEntityService $imageEntityService;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->createUserFixture('reserved-meta-default-' . bin2hex(random_bytes(4)), 'Reserved Meta Uploader');
+    }
+
     public function testTagCreationAndAutoCreateRejectReservedMetaNames(): void
     {
         foreach ([...MetaTag::names(), 'Rating', '  HEIGHT  '] as $reservedName) {

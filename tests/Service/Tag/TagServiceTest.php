@@ -113,9 +113,10 @@ class TagServiceTest extends FunctionalTestCase
 
     public function testDeletingAnOrdinaryTagRemovesItsAssociations(): void
     {
+        $uploader = $this->createUserFixture('tag-service-uploader-' . bin2hex(random_bytes(4)), 'Tag Service Uploader');
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
-            userId: 1,
+            userId: $uploader->getId(),
             status: ImageStatus::ACCEPTED,
             uploadDate: new DateTime('2026-10-01 15:00:00'),
         );

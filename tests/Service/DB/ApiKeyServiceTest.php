@@ -174,7 +174,7 @@ class ApiKeyServiceTest extends FunctionalTestCase
         $user = $this->createUserFixture('api-key-orphan-' . bin2hex(random_bytes(4)), 'Orphaned Key User');
         $userId = $user->getId();
         $apiKey = $this->apiKeyService->generateForUser($userId);
-        self::assertTrue($this->userService->deleteById($userId));
+        self::assertTrue($this->withForeignKeysDisabled(fn() => $this->userService->deleteById($userId)));
 
         $userData = $this->apiKeyService->findUserDataByApiKey($apiKey);
 

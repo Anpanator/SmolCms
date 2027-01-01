@@ -16,6 +16,7 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\TestServices\CountingFileSystemAccessService;
+use SmolCms\TestUtils\UserFixtureTrait;
 use SmolCms\TestUtils\TestServices\FileSystemCallCounter;
 use SmolCms\TestUtils\TestServices\QueryCountingPdo;
 
@@ -26,6 +27,8 @@ use SmolCms\TestUtils\TestServices\QueryCountingPdo;
  */
 class ImageListingQueryCostTest extends FunctionalTestCase
 {
+    use UserFixtureTrait;
+
     private const int IMAGE_COUNT = 500;
     private const int PAGE_SIZE = 20;
     private const int DEEP_PAGE_OFFSET = 400;
@@ -69,6 +72,8 @@ class ImageListingQueryCostTest extends FunctionalTestCase
     {
         parent::setUp();
         ImageTestUtils::cleanImageDirs();
+        $this->createUserFixture('listing-default-one-' . bin2hex(random_bytes(4)), 'Listing Uploader One');
+        $this->createUserFixture('listing-default-two-' . bin2hex(random_bytes(4)), 'Listing Uploader Two');
     }
 
     protected function tearDown(): void

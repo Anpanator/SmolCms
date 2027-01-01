@@ -39,6 +39,7 @@ class ImageQueryServiceTest extends FunctionalTestCase
     {
         parent::setUp();
         ImageTestUtils::cleanImageDirs();
+        $this->createUserFixture('image-query-default-' . bin2hex(random_bytes(4)), 'Query Default Uploader');
     }
 
     protected function tearDown(): void
@@ -235,10 +236,12 @@ class ImageQueryServiceTest extends FunctionalTestCase
 
     public function testImageDetailUsesNullUploaderFieldsWhenUploaderIsMissing(): void
     {
-        $image = ImageTestUtils::createImageEntity(
-            $this->imageEntityService,
-            userId: PHP_INT_MAX,
-            status: ImageStatus::ACCEPTED,
+        $image = $this->withForeignKeysDisabled(
+            fn(): ImageEntity => ImageTestUtils::createImageEntity(
+                $this->imageEntityService,
+                userId: PHP_INT_MAX,
+                status: ImageStatus::ACCEPTED,
+            ),
         );
 
         $detail = $this->imageQueryService->getImageDetail($image->getId());

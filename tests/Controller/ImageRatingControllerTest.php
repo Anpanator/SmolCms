@@ -21,12 +21,15 @@ use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\LoginWithAccessLevel;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class ImageRatingControllerTest extends FunctionalTestCase
 {
     use LoginWithAccessLevel;
+    use UserFixtureTrait;
 
     #[Autowire]
     private ImageEntityService $imageEntityService;
@@ -45,6 +48,14 @@ class ImageRatingControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private PDO $pdo;
+
+    private function createForeignUploader(): int
+    {
+        return IdTestUtils::requireId($this->createUserFixture(
+            'rating-foreign-uploader-' . bin2hex(random_bytes(4)),
+            'Rating Foreign Uploader',
+        )->getId());
+    }
 
     public function testRatingRequiresAuthenticationValidSessionOrCsrfAndJsonValidation(): void
     {
@@ -115,7 +126,7 @@ class ImageRatingControllerTest extends FunctionalTestCase
     {
         $this->loginUser('rating-policy-actor-' . bin2hex(random_bytes(4)), 'Rating Policy Actor');
         $actor = $this->sessionService->getUserData();
-        $foreignUserId = $actor->id + 1000;
+        $foreignUserId = $this->createForeignUploader();
 
         $foreignPending = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
@@ -185,7 +196,7 @@ class ImageRatingControllerTest extends FunctionalTestCase
         $actor = $this->sessionService->getUserData();
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
-            userId: $actor->id + 1000,
+            userId: $this->createForeignUploader(),
             status: ImageStatus::ACCEPTED,
         );
         self::assertNull($image->getRating());
@@ -230,7 +241,7 @@ class ImageRatingControllerTest extends FunctionalTestCase
         $actor = $this->sessionService->getUserData();
         $image = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
-            userId: $actor->id + 1000,
+            userId: $this->createForeignUploader(),
             status: ImageStatus::ACCEPTED,
         );
         $this->pdo->exec(

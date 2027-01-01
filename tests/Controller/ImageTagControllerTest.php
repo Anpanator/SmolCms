@@ -60,6 +60,12 @@ class ImageTagControllerTest extends FunctionalTestCase
     #[Autowire]
     private PDO $pdo;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->createUserFixture('image-tag-default-' . bin2hex(random_bytes(4)), 'Image Tag Uploader');
+    }
+
     public function testAddActionRequiresAuthenticationAppliesOnlyExistingTagsAndAuditsNewAssociations(): void
     {
         $unauthorized = $this->simulateImageTagsPost('/api/image/tags', ['imageId' => 1, 'tags' => 'cat']);

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\DB;
 
 use DateTime;
-use PDO;
 use PDOException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use SmolCms\Data\Constant\DateTimeFormat;
@@ -32,15 +31,6 @@ class ExpenseCalculatorEntityServicesTest extends FunctionalTestCase
 
     #[Autowire]
     private ExpenseTransactionEntityService $transactionService;
-
-    #[Autowire]
-    private PDO $pdo;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        $this->pdo->exec('PRAGMA foreign_keys = ON');
-    }
 
     public function testCalculationRoundTripUpdateAndDelete(): void
     {

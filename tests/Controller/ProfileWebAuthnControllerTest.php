@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace SmolCms\Test\Controller;
 
 use DateTime;
-use PDO;
 use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AuditActionType;
@@ -60,9 +59,6 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
     private WebAuthnCredentialEntityService $credentialEntityService;
 
     #[Autowire]
-    private PDO $pdo;
-
-    #[Autowire]
     private Clock $clock;
 
     private ControllableClock $controllableClock;
@@ -84,7 +80,6 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
         self::assertInstanceOf(ControllableClock::class, $this->clock);
         $this->controllableClock = $this->clock;
         $this->controllableClock->setNow(new DateTime('2026-12-30 10:00:00'));
-        $this->pdo->exec('PRAGMA foreign_keys = ON');
     }
 
     protected function tearDown(): void

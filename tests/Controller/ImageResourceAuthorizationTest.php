@@ -24,6 +24,7 @@ use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\LoginWithAccessLevel;
 use SmolCms\TestUtils\TestServices\QueryCountingPdo;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 /**
  * Locks the non-moderation image route-to-policy matrix documented in
@@ -36,6 +37,7 @@ use SmolCms\TestUtils\TestServices\QueryCountingPdo;
 class ImageResourceAuthorizationTest extends FunctionalTestCase
 {
     use LoginWithAccessLevel;
+    use UserFixtureTrait;
 
     #[Autowire]
     private ImageEntityService $imageEntityService;
@@ -68,6 +70,8 @@ class ImageResourceAuthorizationTest extends FunctionalTestCase
     {
         parent::setUp();
         ImageTestUtils::cleanImageDirs();
+        $this->createUserFixture('resource-default-one-' . bin2hex(random_bytes(4)), 'Resource Uploader One');
+        $this->createUserFixture('resource-default-two-' . bin2hex(random_bytes(4)), 'Resource Uploader Two');
     }
 
     protected function tearDown(): void
@@ -142,7 +146,7 @@ class ImageResourceAuthorizationTest extends FunctionalTestCase
         $downloadFilename = ImageTestUtils::randomChecksum() . '.jpeg';
         $foreignPending = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
-            userId: $viewer->id + 1000,
+            userId: 1,
             status: ImageStatus::PENDING_REVIEW,
             sampleFilename: $sampleFilename,
             downloadFilename: $downloadFilename,
@@ -183,7 +187,7 @@ class ImageResourceAuthorizationTest extends FunctionalTestCase
         $downloadFilename = ImageTestUtils::randomChecksum() . '.jpeg';
         $pending = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
-            userId: $viewer->id + 1000,
+            userId: 1,
             status: ImageStatus::PENDING_REVIEW,
             sampleFilename: $sampleFilename,
             downloadFilename: $downloadFilename,
@@ -281,7 +285,7 @@ class ImageResourceAuthorizationTest extends FunctionalTestCase
         self::assertNotNull($owner);
         $foreignPending = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
-            userId: $owner->id + 1000,
+            userId: 1,
             status: ImageStatus::PENDING_REVIEW,
         );
         $queryCountingPdo->resetQueries();

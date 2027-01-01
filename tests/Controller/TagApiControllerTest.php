@@ -25,10 +25,12 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\LoginWithAccessLevel;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class TagApiControllerTest extends FunctionalTestCase
 {
     use LoginWithAccessLevel;
+    use UserFixtureTrait;
 
     #[Autowire]
     private TagService $tagService;
@@ -44,6 +46,12 @@ class TagApiControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private AuditLogQueryService $auditLogService;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->createUserFixture('tag-api-default-' . bin2hex(random_bytes(4)), 'Tag API Uploader');
+    }
 
     public function testNonJsonBodyOnApiRouteIsRejectedAsUnsupportedMediaType(): void
     {
