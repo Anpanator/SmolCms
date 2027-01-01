@@ -193,6 +193,7 @@ class SensitiveParameterTest extends SimpleTestCase
         'src/Service/Core/CorsService.php::containsToken::$tokens' => 'CORS header tokens are deliberately excluded.',
         'src/Service/Core/Action/AuthorizationPreControllerAction.php::__construct::$apiKeyAuthenticationService' => 'Service object graph, not a key value.',
         'src/Service/Image/ImageStorageService.php::storeTemporaryBytes::$token' => 'Random temporary-file suffix, not a credential.',
+        'src/Service/Image/ImageVariantGenerator.php::storeTemporaryVariants::$token' => 'Random temporary-file suffix, not a credential.',
         'src/Service/WebAuthn/WebAuthnAssertionVerification.php::__construct::$credential' => 'Persistence entity object graph.',
         'src/Service/WebAuthn/WebAuthnCeremonyService.php::__construct::$credentialEntityService' => 'Service object graph.',
         'src/Service/WebAuthn/WebAuthnCeremonyService.php::assertionOptions::$credentials' => 'List of persistence entities, not raw credential values.',

@@ -67,16 +67,8 @@ readonly class ImageVariantCleanupService
     private function cleanupStore(ImageFileVariant $variant, ImageStorageService $storage, int $remaining): int
     {
         $basePath = $storage->getStoragePath();
-        try {
-            if (!$this->fileSystemAccessService->directoryExists($basePath)) {
-                return 0;
-            }
-            $shardNames = $this->fileSystemAccessService->listDirectories($basePath);
-        } catch (Throwable $throwable) {
-            $this->loggingService->log(
-                LogLevel::WARNING,
-                "Could not scan image variants in $basePath: {$throwable->getMessage()}"
-            );
+        $shardNames = $this->listShardNames($basePath);
+        if ($shardNames === null) {
             return 0;
         }
 
@@ -88,53 +80,151 @@ readonly class ImageVariantCleanupService
             if ($examined >= $remaining) {
                 return $examined;
             }
-            if (preg_match('/\A[0-9a-f]{2}\z/', $shardName) !== 1) {
+            $shardPath = $this->resolveShardPath($basePath, $shardName);
+            if ($shardPath === null) {
                 continue;
             }
-            $shardPath = $basePath . '/' . $shardName;
-            try {
-                $fileNames = $this->fileSystemAccessService->listFiles($shardPath);
-            } catch (Throwable $throwable) {
-                $this->loggingService->log(
-                    LogLevel::WARNING,
-                    "Could not scan image variants in $shardPath: {$throwable->getMessage()}"
-                );
-                continue;
-            }
-            foreach ($fileNames as $fileName) {
-                if ($examined >= $remaining) {
-                    return $examined;
-                }
-                if (ImagePathLayout::isTemporaryFileName($fileName)) {
-                    $examined++;
-                    $this->deleteTemporaryVariant($shardPath . '/' . $fileName);
-                    continue;
-                }
-                if (!ImagePathLayout::isStoredFileName($fileName)) {
-                    continue;
-                }
-                if ($referencedFileNames === null && !$referenceScanFailed) {
-                    try {
-                        $referencedFileNames = array_fill_keys(
-                            $this->imageEntityService->findReferencedVariantFileNames($variant),
-                            true,
-                        );
-                    } catch (Throwable $throwable) {
-                        $referenceScanFailed = true;
-                        $this->loggingService->log(
-                            LogLevel::WARNING,
-                            "Could not load image variant references for $basePath: {$throwable->getMessage()}"
-                        );
-                    }
-                }
-                if ($referenceScanFailed || isset($referencedFileNames[$fileName])) {
-                    continue;
-                }
-                $examined++;
-                $this->cleanupUnreferencedVariant($variant, $fileName, $shardPath . '/' . $fileName);
-            }
+            $examined += $this->cleanupShard(
+                $variant,
+                $basePath,
+                $shardPath,
+                $remaining - $examined,
+                $referencedFileNames,
+                $referenceScanFailed,
+            );
         }
         return $examined;
+    }
+
+    /**
+     * @return list<string>|null
+     */
+    private function listShardNames(string $basePath): ?array
+    {
+        try {
+            if (!$this->fileSystemAccessService->directoryExists($basePath)) {
+                return [];
+            }
+            return $this->fileSystemAccessService->listDirectories($basePath);
+        } catch (Throwable $throwable) {
+            $this->loggingService->log(
+                LogLevel::WARNING,
+                "Could not scan image variants in $basePath: {$throwable->getMessage()}"
+            );
+            return null;
+        }
+    }
+
+    private function resolveShardPath(string $basePath, string $shardName): ?string
+    {
+        if (preg_match('/\A[0-9a-f]{2}\z/', $shardName) !== 1) {
+            return null;
+        }
+        return $basePath . '/' . $shardName;
+    }
+
+    /**
+     * @param array<string, true>|null $referencedFileNames
+     */
+    private function cleanupShard(
+        ImageFileVariant $variant,
+        string $basePath,
+        string $shardPath,
+        int $remaining,
+        ?array &$referencedFileNames,
+        bool &$referenceScanFailed,
+    ): int {
+        $fileNames = $this->listShardFiles($shardPath);
+        if ($fileNames === null) {
+            return 0;
+        }
+
+        $examined = 0;
+        foreach ($fileNames as $fileName) {
+            if ($examined >= $remaining) {
+                return $examined;
+            }
+            $examined += $this->cleanupFile(
+                $variant,
+                $basePath,
+                $shardPath,
+                $fileName,
+                $referencedFileNames,
+                $referenceScanFailed,
+            );
+        }
+        return $examined;
+    }
+
+    /**
+     * @return list<string>|null
+     */
+    private function listShardFiles(string $shardPath): ?array
+    {
+        try {
+            return $this->fileSystemAccessService->listFiles($shardPath);
+        } catch (Throwable $throwable) {
+            $this->loggingService->log(
+                LogLevel::WARNING,
+                "Could not scan image variants in $shardPath: {$throwable->getMessage()}"
+            );
+            return null;
+        }
+    }
+
+    /**
+     * @param array<string, true>|null $referencedFileNames
+     */
+    private function cleanupFile(
+        ImageFileVariant $variant,
+        string $basePath,
+        string $shardPath,
+        string $fileName,
+        ?array &$referencedFileNames,
+        bool &$referenceScanFailed,
+    ): int {
+        $path = $shardPath . '/' . $fileName;
+        if (ImagePathLayout::isTemporaryFileName($fileName)) {
+            $this->deleteTemporaryVariant($path);
+            return 1;
+        }
+        if (!ImagePathLayout::isStoredFileName($fileName)) {
+            return 0;
+        }
+        $this->loadReferencesIfNeeded($variant, $basePath, $referencedFileNames, $referenceScanFailed);
+        if ($referenceScanFailed || isset($referencedFileNames[$fileName])) {
+            return 0;
+        }
+        $this->cleanupUnreferencedVariant($variant, $fileName, $path);
+        return 1;
+    }
+
+    /**
+     * Loads the referenced variant filenames on the first stored file of a store.
+     *
+     * @param array<string, true>|null $referencedFileNames
+     */
+    private function loadReferencesIfNeeded(
+        ImageFileVariant $variant,
+        string $basePath,
+        ?array &$referencedFileNames,
+        bool &$referenceScanFailed,
+    ): void {
+        if ($referencedFileNames !== null || $referenceScanFailed) {
+            return;
+        }
+        try {
+            $referencedFileNames = array_fill_keys(
+                $this->imageEntityService->findReferencedVariantFileNames($variant),
+                true,
+            );
+        } catch (Throwable $throwable) {
+            $referenceScanFailed = true;
+            $this->loggingService->log(
+                LogLevel::WARNING,
+                "Could not load image variant references for $basePath: {$throwable->getMessage()}"
+            );
+        }
     }
 
     private function deleteTemporaryVariant(string $path): void

@@ -185,6 +185,55 @@ class ImageVariantCommitterTest extends SimpleTestCase
         self::assertSame($variants->getTemporaryPaths(), $deletedPaths);
     }
 
+    public function testPersistVariantsSkipsNullDeletedAndMissingRowsAndSavesOnlyActiveOnes(): void
+    {
+        $unsaved = $this->createImage(null, ImageStatus::PENDING);
+        $deleted = $this->createImage(2, ImageStatus::PENDING, deletedAt: new DateTime('2026-01-02 00:00:00'));
+        $missing = $this->createImage(3, ImageStatus::PENDING);
+        $active = $this->createImage(4, ImageStatus::PENDING);
+        $variants = $this->createVariants();
+
+        $this->imageEntityService->expects(self::once())
+            ->method('runInTransaction')
+            ->willReturnCallback(static fn(callable $operation): mixed => $operation());
+        $this->imageEntityService->expects(self::exactly(3))
+            ->method('findOneById')
+            ->willReturnCallback(static fn(int $id): ?ImageEntity => match ($id) {
+                2 => $deleted,
+                3 => null,
+                4 => $active,
+                default => self::fail('Entities without an id must not be re-read.'),
+            });
+        $this->imageEntityService->expects(self::once())
+            ->method('saveOrUpdate')
+            ->with($active);
+        $this->processingPolicy->expects(self::once())
+            ->method('resolvePostProcessingStatus')
+            ->with($active)
+            ->willReturn(ImageStatus::ACCEPTED);
+        $this->thumbStorage->expects(self::once())
+            ->method('moveTemporaryFile')
+            ->willReturn(self::STORAGE_PATH . '/thumb/final.avif');
+        $this->sampleStorage->expects(self::once())
+            ->method('moveTemporaryFile')
+            ->willReturn(self::STORAGE_PATH . '/sample/final.webp');
+        $this->downloadStorage->expects(self::once())
+            ->method('moveTemporaryFile')
+            ->willReturn(self::STORAGE_PATH . '/download/final.webp');
+        $this->fileSystemAccessService->expects(self::exactly(3))
+            ->method('fileExists')
+            ->willReturn(false);
+        $this->fileSystemAccessService->expects(self::never())->method('deleteFile');
+
+        self::assertSame(1, $this->testee->persistVariants([$unsaved, $deleted, $missing, $active], $variants));
+
+        self::assertSame(ImageStatus::ACCEPTED, $active->getStatus());
+        self::assertSame($variants->thumbFilename, $active->getThumbFilename());
+        self::assertNull($unsaved->getThumbFilename());
+        self::assertNull($deleted->getThumbFilename());
+        self::assertNull($missing->getThumbFilename());
+    }
+
     public function testPersistVariantsRollsBackMovedAndTemporaryVariantsWhenALaterMoveFails(): void
     {
         $entity = $this->createImage(1, ImageStatus::PENDING);
@@ -233,7 +282,7 @@ class ImageVariantCommitterTest extends SimpleTestCase
     }
 
     private function createImage(
-        int $id,
+        ?int $id,
         ImageStatus $status,
         ?DateTime $deletedAt = null,
     ): ImageEntity {

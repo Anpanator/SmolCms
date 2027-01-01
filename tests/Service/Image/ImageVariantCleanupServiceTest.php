@@ -459,6 +459,98 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
         self::assertStringContainsString('Stale temporary image variant', $logEntries[1][1]);
     }
 
+    public function testCleanupVariantsLogsShardScanFailureAndContinuesWithOtherShards(): void
+    {
+        $temp = hash('sha256', 'after-failed-shard') . '.avif.tmp-token';
+        $deletedPaths = [];
+        $logEntries = [];
+
+        $this->fileSystemAccessService->expects(self::exactly(3))
+            ->method('directoryExists')
+            ->willReturnCallback(static fn(string $path): bool => $path === self::THUMB_PATH);
+        $this->fileSystemAccessService->expects(self::once())
+            ->method('listDirectories')
+            ->with(self::THUMB_PATH)
+            ->willReturn(['aa', 'bb']);
+        $this->fileSystemAccessService->expects(self::exactly(2))
+            ->method('listFiles')
+            ->willReturnCallback(static function (string $path) use ($temp): array {
+                if ($path === self::THUMB_PATH . '/aa') {
+                    throw new FileAccessException('shard scan failure');
+                }
+                self::assertSame(self::THUMB_PATH . '/bb', $path);
+                return [$temp];
+            });
+        $this->imageEntityService->expects(self::never())->method('findReferencedVariantFileNames');
+        $this->imageEntityService->expects(self::never())->method('runInTransaction');
+        $this->fileSystemAccessService->expects(self::once())
+            ->method('fileExists')
+            ->with(self::THUMB_PATH . '/bb/' . $temp)
+            ->willReturn(true);
+        $this->fileSystemAccessService->expects(self::once())
+            ->method('deleteFile')
+            ->with(self::THUMB_PATH . '/bb/' . $temp)
+            ->willReturnCallback(static function (string $path) use (&$deletedPaths): void {
+                $deletedPaths[] = $path;
+            });
+        $this->loggingService->expects(self::exactly(2))
+            ->method('log')
+            ->willReturnCallback(static function (LogLevel $level, string $message) use (&$logEntries): void {
+                $logEntries[] = [$level, $message];
+            });
+
+        $this->testee->cleanupVariants(10);
+
+        self::assertSame([self::THUMB_PATH . '/bb/' . $temp], $deletedPaths);
+        self::assertSame(LogLevel::WARNING, $logEntries[0][0]);
+        self::assertStringContainsString(
+            'Could not scan image variants in ' . self::THUMB_PATH . '/aa',
+            $logEntries[0][1],
+        );
+        self::assertStringContainsString('shard scan failure', $logEntries[0][1]);
+        self::assertStringContainsString('Stale temporary image variant', $logEntries[1][1]);
+    }
+
+    public function testCleanupVariantsLoadsReferencesOnlyOnceAfterReferenceQueryFailure(): void
+    {
+        $first = hash('sha256', 'first-after-reference-failure') . '.avif';
+        $second = hash('sha256', 'second-after-reference-failure') . '.avif';
+        $logEntries = [];
+
+        $this->fileSystemAccessService->expects(self::exactly(3))
+            ->method('directoryExists')
+            ->willReturnCallback(static fn(string $path): bool => $path === self::THUMB_PATH);
+        $this->fileSystemAccessService->expects(self::once())
+            ->method('listDirectories')
+            ->with(self::THUMB_PATH)
+            ->willReturn(['aa']);
+        $this->fileSystemAccessService->expects(self::once())
+            ->method('listFiles')
+            ->with(self::THUMB_PATH . '/aa')
+            ->willReturn([$first, $second]);
+        $this->imageEntityService->expects(self::once())
+            ->method('findReferencedVariantFileNames')
+            ->with(ImageFileVariant::THUMB)
+            ->willThrowException(new RuntimeException('database unavailable'));
+        $this->imageEntityService->expects(self::never())->method('runInTransaction');
+        $this->fileSystemAccessService->expects(self::never())->method('fileExists');
+        $this->fileSystemAccessService->expects(self::never())->method('deleteFile');
+        $this->loggingService->expects(self::once())
+            ->method('log')
+            ->willReturnCallback(static function (LogLevel $level, string $message) use (&$logEntries): void {
+                $logEntries[] = [$level, $message];
+            });
+
+        $this->testee->cleanupVariants(10);
+
+        self::assertSame(LogLevel::WARNING, $logEntries[0][0]);
+        self::assertStringContainsString(
+            'Could not load image variant references for ' . self::THUMB_PATH,
+            $logEntries[0][1],
+        );
+        self::assertStringContainsString('database unavailable', $logEntries[0][1]);
+    }
+
     public function testCleanupVariantsKeepsFinalVariantsWhenReferenceQueryFails(): void
     {
         $final = hash('sha256', 'final-kept') . '.avif';

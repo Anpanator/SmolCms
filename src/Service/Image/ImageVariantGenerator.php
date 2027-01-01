@@ -52,77 +52,127 @@ readonly class ImageVariantGenerator
         $image = $this->decodeOriginal($originalContent, $entity);
         $originalType = ImageType::from($entity->getOriginalExtension());
 
-        $thumbImage = ImageResizer::resizeToFit($image, self::THUMB_MAX_SIZE, self::THUMB_MAX_SIZE);
-        $thumbContent = GdImageEncoder::encode($thumbImage, ImageType::AVIF, self::VARIANT_QUALITY);
-
-        $sampleImage = ImageResizer::resizeToFit($image, self::SAMPLE_MAX_SIZE, self::SAMPLE_MAX_SIZE);
-        $sampleContent = GdImageEncoder::encode($sampleImage, ImageType::WEBP, self::VARIANT_QUALITY);
-
-        $downloadImage = ImageResizer::resizeToFit($image, self::DOWNLOAD_MAX_SIZE, self::DOWNLOAD_MAX_SIZE);
-        [$downloadContent, $downloadType] = $this->buildDownloadContent($downloadImage, $originalType);
-
-        // The frontend metadata sidebar shows the download image's dimensions, format and
-        // file size, so the entity metadata mirrors the download variant.
-        $downloadChecksum = hash('sha256', $downloadContent);
-        $downloadExtension = $downloadType->getFileExtension();
-
-        $thumbFilename = ImagePathLayout::fileName(
-            hash('sha256', $thumbContent),
-            ImageType::AVIF->getFileExtension(),
+        $thumb = $this->encodeResizedVariant(
+            $image,
+            self::THUMB_MAX_SIZE,
+            ImageType::AVIF,
+            self::VARIANT_QUALITY,
         );
-        $sampleFilename = ImagePathLayout::fileName(
-            hash('sha256', $sampleContent),
-            ImageType::WEBP->getFileExtension(),
+        $sample = $this->encodeResizedVariant(
+            $image,
+            self::SAMPLE_MAX_SIZE,
+            ImageType::WEBP,
+            self::VARIANT_QUALITY,
         );
-        $downloadFilename = ImagePathLayout::fileName($downloadChecksum, $downloadExtension);
+        $download = $this->encodeDownloadVariant($image, $originalType);
 
-        $thumbRelativePath = ImagePathLayout::relativePathForFileName($thumbFilename);
-        $sampleRelativePath = ImagePathLayout::relativePathForFileName($sampleFilename);
-        $downloadRelativePath = ImagePathLayout::relativePathForFileName($downloadFilename);
         $token = bin2hex(random_bytes(8));
+        [$thumbTemporaryPath, $sampleTemporaryPath, $downloadTemporaryPath] = $this->storeTemporaryVariants(
+            [
+                ['storage' => $this->thumbStorage, 'variant' => $thumb],
+                ['storage' => $this->sampleStorage, 'variant' => $sample],
+                ['storage' => $this->downloadStorage, 'variant' => $download],
+            ],
+            $token,
+        );
+
+        return new GeneratedImageVariants(
+            thumbFilename: $thumb['filename'],
+            sampleFilename: $sample['filename'],
+            downloadFilename: $download['filename'],
+            thumbRelativePath: $thumb['relativePath'],
+            sampleRelativePath: $sample['relativePath'],
+            downloadRelativePath: $download['relativePath'],
+            thumbTemporaryPath: $thumbTemporaryPath,
+            sampleTemporaryPath: $sampleTemporaryPath,
+            downloadTemporaryPath: $downloadTemporaryPath,
+            width: $download['width'],
+            height: $download['height'],
+            format: $download['format'],
+            fileSize: $download['fileSize'],
+        );
+    }
+
+    /**
+     * @return array{content: string, filename: string, relativePath: string}
+     */
+    private function encodeResizedVariant(GdImage $image, int $maxSize, ImageType $type, int $quality): array
+    {
+        $resizedImage = ImageResizer::resizeToFit($image, $maxSize, $maxSize);
+        $content = GdImageEncoder::encode($resizedImage, $type, $quality);
+        return $this->describeVariant($content, $type);
+    }
+
+    /**
+     * The frontend metadata sidebar shows the download image's dimensions, format and
+     * file size, so the entity metadata mirrors the download variant.
+     *
+     * @return array{
+     *     content: string,
+     *     filename: string,
+     *     relativePath: string,
+     *     width: int,
+     *     height: int,
+     *     format: string,
+     *     fileSize: int
+     * }
+     */
+    private function encodeDownloadVariant(GdImage $image, ImageType $originalType): array
+    {
+        $downloadImage = ImageResizer::resizeToFit($image, self::DOWNLOAD_MAX_SIZE, self::DOWNLOAD_MAX_SIZE);
+        [$content, $type] = $this->buildDownloadContent($downloadImage, $originalType);
+        $variant = $this->describeVariant($content, $type);
+
+        return [
+            'content' => $variant['content'],
+            'filename' => $variant['filename'],
+            'relativePath' => $variant['relativePath'],
+            'width' => imagesx($downloadImage),
+            'height' => imagesy($downloadImage),
+            'format' => $type->getFileExtension(),
+            'fileSize' => strlen($content),
+        ];
+    }
+
+    /**
+     * @return array{content: string, filename: string, relativePath: string}
+     */
+    private function describeVariant(string $content, ImageType $type): array
+    {
+        $filename = ImagePathLayout::fileName(hash('sha256', $content), $type->getFileExtension());
+        return [
+            'content' => $content,
+            'filename' => $filename,
+            'relativePath' => ImagePathLayout::relativePathForFileName($filename),
+        ];
+    }
+
+    /**
+     * Stores every variant next to its content-addressed destination. Temporary
+     * files written before a later store failure are removed.
+     *
+     * @param list<array{
+     *     storage: ImageStorageService,
+     *     variant: array{content: string, relativePath: string}
+     * }> $variants
+     * @return list<string>
+     */
+    private function storeTemporaryVariants(array $variants, string $token): array
+    {
         $temporaryPaths = [];
-
         try {
-            $thumbTemporaryPath = $this->thumbStorage->storeTemporaryBytes(
-                $thumbContent,
-                $thumbRelativePath,
-                $token,
-            );
-            $temporaryPaths[] = $thumbTemporaryPath;
-
-            $sampleTemporaryPath = $this->sampleStorage->storeTemporaryBytes(
-                $sampleContent,
-                $sampleRelativePath,
-                $token,
-            );
-            $temporaryPaths[] = $sampleTemporaryPath;
-
-            $downloadTemporaryPath = $this->downloadStorage->storeTemporaryBytes(
-                $downloadContent,
-                $downloadRelativePath,
-                $token,
-            );
-            $temporaryPaths[] = $downloadTemporaryPath;
+            foreach ($variants as $variant) {
+                $temporaryPaths[] = $variant['storage']->storeTemporaryBytes(
+                    $variant['variant']['content'],
+                    $variant['variant']['relativePath'],
+                    $token,
+                );
+            }
         } catch (Throwable $throwable) {
             $this->imageFileCleanupService->deleteTemporaryFiles($temporaryPaths);
             throw $throwable;
         }
-
-        return new GeneratedImageVariants(
-            thumbFilename: $thumbFilename,
-            sampleFilename: $sampleFilename,
-            downloadFilename: $downloadFilename,
-            thumbRelativePath: $thumbRelativePath,
-            sampleRelativePath: $sampleRelativePath,
-            downloadRelativePath: $downloadRelativePath,
-            thumbTemporaryPath: $thumbTemporaryPath,
-            sampleTemporaryPath: $sampleTemporaryPath,
-            downloadTemporaryPath: $downloadTemporaryPath,
-            width: imagesx($downloadImage),
-            height: imagesy($downloadImage),
-            format: $downloadExtension,
-            fileSize: strlen($downloadContent),
-        );
+        return $temporaryPaths;
     }
 
     private function decodeOriginal(string $content, ImageEntity $entity): GdImage

@@ -49,53 +49,13 @@ readonly class ImageVariantCommitter
                 &$processed,
                 &$movedVariants,
             ): void {
-                $entitiesToSave = [];
-                foreach ($entities as $staleEntity) {
-                    $entityId = $staleEntity->getId();
-                    if ($entityId === null) {
-                        continue;
-                    }
-                    $currentEntity = $this->imageEntityService->findOneById($entityId);
-                    if ($currentEntity === null || $currentEntity->isDeleted()) {
-                        // Deleted or queued for deletion while the variants were encoded.
-                        continue;
-                    }
-                    $entitiesToSave[] = $currentEntity;
-                }
+                $entitiesToSave = $this->loadActiveEntities($entities);
                 if ($entitiesToSave === []) {
                     return;
                 }
 
-                $movedVariants[] = ImageFileReference::variant(
-                    ImageFileVariant::THUMB,
-                    $variants->thumbFilename,
-                    $this->thumbStorage->moveTemporaryFile(
-                        $variants->thumbTemporaryPath,
-                        $variants->thumbRelativePath,
-                    ),
-                );
-                $movedVariants[] = ImageFileReference::variant(
-                    ImageFileVariant::SAMPLE,
-                    $variants->sampleFilename,
-                    $this->sampleStorage->moveTemporaryFile(
-                        $variants->sampleTemporaryPath,
-                        $variants->sampleRelativePath,
-                    ),
-                );
-                $movedVariants[] = ImageFileReference::variant(
-                    ImageFileVariant::DOWNLOAD,
-                    $variants->downloadFilename,
-                    $this->downloadStorage->moveTemporaryFile(
-                        $variants->downloadTemporaryPath,
-                        $variants->downloadRelativePath,
-                    ),
-                );
-
-                foreach ($entitiesToSave as $entity) {
-                    $this->applyVariantMetadata($entity, $variants);
-                    $this->imageEntityService->saveOrUpdate($entity);
-                    $processed++;
-                }
+                $this->moveVariants($variants, $movedVariants);
+                $processed = $this->saveEntitiesWithVariants($entitiesToSave, $variants);
             });
         } catch (Throwable $throwable) {
             $this->deleteUnreferencedMovedVariants($movedVariants);
@@ -104,6 +64,90 @@ readonly class ImageVariantCommitter
             $this->imageFileCleanupService->deleteTemporaryFiles($variants->getTemporaryPaths());
         }
 
+        return $processed;
+    }
+
+    /**
+     * Re-reads rows inside the transaction so a concurrent delete or delete-queue
+     * action is respected and the stale worker copy never overwrites it.
+     *
+     * @param list<ImageEntity> $entities
+     * @return list<ImageEntity>
+     */
+    private function loadActiveEntities(array $entities): array
+    {
+        $activeEntities = [];
+        foreach ($entities as $staleEntity) {
+            $entityId = $staleEntity->getId();
+            if ($entityId === null) {
+                continue;
+            }
+            $currentEntity = $this->imageEntityService->findOneById($entityId);
+            if ($currentEntity === null || $currentEntity->isDeleted()) {
+                // Deleted or queued for deletion while the variants were encoded.
+                continue;
+            }
+            $activeEntities[] = $currentEntity;
+        }
+        return $activeEntities;
+    }
+
+    /**
+     * Moves each variant into its content-addressed location and records it for
+     * rollback as soon as the move succeeds.
+     *
+     * @param list<ImageFileReference> $movedVariants
+     */
+    private function moveVariants(GeneratedImageVariants $variants, array &$movedVariants): void
+    {
+        $movedVariants[] = $this->moveVariant(
+            ImageFileVariant::THUMB,
+            $this->thumbStorage,
+            $variants->thumbFilename,
+            $variants->thumbTemporaryPath,
+            $variants->thumbRelativePath,
+        );
+        $movedVariants[] = $this->moveVariant(
+            ImageFileVariant::SAMPLE,
+            $this->sampleStorage,
+            $variants->sampleFilename,
+            $variants->sampleTemporaryPath,
+            $variants->sampleRelativePath,
+        );
+        $movedVariants[] = $this->moveVariant(
+            ImageFileVariant::DOWNLOAD,
+            $this->downloadStorage,
+            $variants->downloadFilename,
+            $variants->downloadTemporaryPath,
+            $variants->downloadRelativePath,
+        );
+    }
+
+    private function moveVariant(
+        ImageFileVariant $variant,
+        ImageStorageService $storage,
+        string $filename,
+        string $temporaryPath,
+        string $relativePath,
+    ): ImageFileReference {
+        return ImageFileReference::variant(
+            $variant,
+            $filename,
+            $storage->moveTemporaryFile($temporaryPath, $relativePath),
+        );
+    }
+
+    /**
+     * @param list<ImageEntity> $entities
+     */
+    private function saveEntitiesWithVariants(array $entities, GeneratedImageVariants $variants): int
+    {
+        $processed = 0;
+        foreach ($entities as $entity) {
+            $this->applyVariantMetadata($entity, $variants);
+            $this->imageEntityService->saveOrUpdate($entity);
+            $processed++;
+        }
         return $processed;
     }
 

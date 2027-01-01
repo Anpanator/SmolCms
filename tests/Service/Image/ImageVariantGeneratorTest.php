@@ -173,6 +173,45 @@ class ImageVariantGeneratorTest extends SimpleTestCase
         }
     }
 
+    public function testGenerateCleansAllEarlierTemporaryVariantsWhenDownloadStoreFails(): void
+    {
+        $content = self::encodePng(24, 16);
+        $checksum = hash('sha256', $content);
+        $entity = $this->createImage($checksum);
+        $candidate = $this->createCandidate($checksum, $entity);
+        $thumbTemporaryPath = self::STORAGE_PATH . '/thumb/aa/thumb.avif.tmp-token';
+        $sampleTemporaryPath = self::STORAGE_PATH . '/sample/bb/sample.webp.tmp-token';
+        $deletedPaths = [];
+
+        $this->fileSystemAccessService->method('readFile')->willReturn($content);
+        $this->thumbStorage->expects(self::once())
+            ->method('storeTemporaryBytes')
+            ->willReturn($thumbTemporaryPath);
+        $this->sampleStorage->expects(self::once())
+            ->method('storeTemporaryBytes')
+            ->willReturn($sampleTemporaryPath);
+        $this->downloadStorage->expects(self::once())
+            ->method('storeTemporaryBytes')
+            ->willThrowException(new RuntimeException('Simulated download store failure.'));
+        $this->fileSystemAccessService->expects(self::exactly(2))
+            ->method('fileExists')
+            ->willReturn(true);
+        $this->fileSystemAccessService->expects(self::exactly(2))
+            ->method('deleteFile')
+            ->willReturnCallback(static function (string $path) use (&$deletedPaths): void {
+                $deletedPaths[] = $path;
+            });
+
+        try {
+            $this->testee->generate($candidate, $entity);
+            self::fail('Generation must rethrow the temporary store failure.');
+        } catch (RuntimeException $exception) {
+            self::assertSame('Simulated download store failure.', $exception->getMessage());
+        }
+
+        self::assertSame([$thumbTemporaryPath, $sampleTemporaryPath], $deletedPaths);
+    }
+
     public function testGenerateRejectsMissingOrCorruptOriginalWithoutWritingTemporaryFiles(): void
     {
         $content = 'this is not decodable image data';
