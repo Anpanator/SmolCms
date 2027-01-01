@@ -65,7 +65,7 @@ final readonly class WebAuthnVerifier
             |> $this->extractAuthenticatorData(...)
             |> $this->authenticatorDataParser->parse(...);
 
-        $expectedRpIdHash = $expectedRpId |> hash('sha256', ?, true);
+        $expectedRpIdHash = hash('sha256', $expectedRpId, true);
         if (!hash_equals($expectedRpIdHash, $authenticatorData->rpIdHash)) {
             throw new WebAuthnException('WebAuthn relying party ID hash mismatch.');
         }
@@ -141,7 +141,7 @@ final readonly class WebAuthnVerifier
             'authenticator data',
         );
         $authenticatorData = $this->authenticatorDataParser->parse($authenticatorDataBytes);
-        $expectedRpIdHash = $expectedRpId |> hash('sha256', ?, true);
+        $expectedRpIdHash = hash('sha256', $expectedRpId, true);
         if (!hash_equals($expectedRpIdHash, $authenticatorData->rpIdHash)) {
             throw new WebAuthnException('WebAuthn relying party ID hash mismatch.');
         }
@@ -157,7 +157,7 @@ final readonly class WebAuthnVerifier
             WebAuthnLimits::MAX_SIGNATURE_BYTES,
             'signature',
         );
-        $clientDataHash = $clientDataJson |> hash('sha256', ?, true);
+        $clientDataHash = hash('sha256', $clientDataJson, true);
         $signedData = $authenticatorDataBytes . $clientDataHash;
         $this->verifySignature($credential->publicKey, $signedData, $signature);
 

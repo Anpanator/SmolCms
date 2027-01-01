@@ -90,7 +90,7 @@ final readonly class CoseKeyParser
         $publicKeyBits = $this->encodeDerBitString("\x04" . $x . $y);
         $der = $this->encodeDerSequence($algorithmIdentifier, $publicKeyBits);
         $this->spkiKeyLoader->loadDer($der, WebAuthnAlgorithm::ES256);
-        $spkiBase64Url = $der |> Base64Url::encode(...);
+        $spkiBase64Url = Base64Url::encode($der);
         return new WebAuthnPublicKey(WebAuthnAlgorithm::ES256, $spkiBase64Url);
     }
 
@@ -136,7 +136,7 @@ final readonly class CoseKeyParser
         $publicKeyBits = $this->encodeDerBitString($rsaPublicKey);
         $der = $this->encodeDerSequence($algorithmIdentifier, $publicKeyBits);
         $this->spkiKeyLoader->loadDer($der, WebAuthnAlgorithm::RS256);
-        $spkiBase64Url = $der |> Base64Url::encode(...);
+        $spkiBase64Url = Base64Url::encode($der);
         return new WebAuthnPublicKey(WebAuthnAlgorithm::RS256, $spkiBase64Url);
     }
 
@@ -204,7 +204,7 @@ final readonly class CoseKeyParser
 
     private function encodeDerInteger(#[SensitiveParameter] string $unsignedBigEndian): string
     {
-        $value = $unsignedBigEndian |> ltrim(?, "\x00");
+        $value = ltrim($unsignedBigEndian, "\x00");
         if ($value === '') {
             throw new WebAuthnException('Invalid DER integer value.');
         }

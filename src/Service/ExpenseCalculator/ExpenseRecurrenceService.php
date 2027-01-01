@@ -59,8 +59,7 @@ final class ExpenseRecurrenceService
             ExpenseRecurrenceInterval::ANNUALLY => self::annualDates($transaction, $startDate, $rangeStart, $rangeEnd),
         };
 
-        return $dates
-            |> array_map(self::occurrence($transaction, ?), ?);
+        return array_map(self::occurrence($transaction, ?), $dates);
     }
 
     /**

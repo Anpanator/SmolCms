@@ -50,7 +50,7 @@ final readonly class ImageTagFilter
         return new self(
             $tags |> array_unique(...) |> array_values(...),
             $excludedTags |> array_unique(...) |> array_values(...),
-            $metaTagConditions |> array_values(...),
+            array_values($metaTagConditions),
             false,
         );
     }

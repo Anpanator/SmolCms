@@ -237,8 +237,7 @@ final readonly class ProjectOpenApiGenerator
     {
         $controllerName = (new ReflectionClass($controller))->getShortName();
         $baseName = str_ends_with($controllerName, 'Controller')
-            ? $controllerName
-                |> substr(?, 0, -strlen('Controller'))
+            ? substr($controllerName, 0, -strlen('Controller'))
             : $controllerName;
         return lcfirst($baseName) . ucfirst($handler);
     }
@@ -247,8 +246,7 @@ final readonly class ProjectOpenApiGenerator
     {
         $controllerName = (new ReflectionClass($controller))->getShortName();
         $baseName = str_ends_with($controllerName, 'Controller')
-            ? $controllerName
-                |> substr(?, 0, -strlen('Controller'))
+            ? substr($controllerName, 0, -strlen('Controller'))
             : $controllerName;
         return $baseName . 's';
     }
@@ -256,8 +254,7 @@ final readonly class ProjectOpenApiGenerator
     private function summary(string $handler): string
     {
         $name = str_ends_with($handler, 'Action')
-            ? $handler
-                |> substr(?, 0, -strlen('Action'))
+            ? substr($handler, 0, -strlen('Action'))
             : $handler;
         $words = preg_split(
             '/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/',
