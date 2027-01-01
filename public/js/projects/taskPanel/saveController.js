@@ -5,11 +5,11 @@
  */
 import {get, request} from '../../api.js';
 import {clearMessage} from '../../forms.js';
+import {parsePositiveId} from '../../ids.js';
 import {
     isTaskDetailResponse,
     membershipForProject,
     normalizeTaskDetail,
-    positiveInteger,
 } from './normalize.js';
 import {
     automaticSaveSchedule,
@@ -143,7 +143,7 @@ export function createSaveController(ctx) {
         automaticDueAt = null;
         lastAutomaticStart = null;
         editGeneration++;
-        currentRevision = positiveInteger(revision) ?? 1;
+        currentRevision = parsePositiveId(revision) ?? 1;
         dirty = false;
         saveFailure = false;
         ctx.elements.closeFailureBanner.hidden = true;

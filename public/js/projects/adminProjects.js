@@ -5,25 +5,19 @@
  * Importing this module has no side effects.
  */
 import {messageForStatus, showMessage} from '../forms.js';
+import {parsePositiveId} from '../ids.js';
+import {asArray, asString} from '../normalize.js';
 
 /** Operation-specific fallback for project conflicts, which have no typed body. */
 export const PROJECT_CONFLICT_MESSAGE = 'This change conflicts with the current project data.';
 
 const MANDATORY_STATE_KINDS = new Set(['todo', 'wip', 'done', 'rejected']);
 
-function list(value) {
-    return Array.isArray(value) ? value : [];
-}
-
-function text(value) {
-    return value === null || value === undefined ? '' : String(value);
-}
-
 /** @returns {{owned: Array<*>, assigned: Array<*>}} */
 export function normalizeProjectList(data) {
     return {
-        owned: list(data?.owned),
-        assigned: list(data?.assigned),
+        owned: asArray(data?.owned),
+        assigned: asArray(data?.assigned),
     };
 }
 
@@ -36,9 +30,9 @@ export function normalizeProjectDetail(data) {
     const project = body.project !== null && typeof body.project === 'object'
         ? body.project
         : body;
-    const members = list(body.members ?? project.members);
-    const states = [...list(body.states ?? project.states)].sort(comparePosition);
-    const fields = [...list(body.fields ?? project.fields)].sort(comparePosition);
+    const members = asArray(body.members ?? project.members);
+    const states = [...asArray(body.states ?? project.states)].sort(comparePosition);
+    const fields = [...asArray(body.fields ?? project.fields)].sort(comparePosition);
     const isOwner = typeof body.isOwner === 'boolean'
         ? body.isOwner
         : typeof body.is_owner === 'boolean'
@@ -56,7 +50,7 @@ function comparePosition(a, b) {
 
 /** Extract the numeric project ID from a project-shaped object. */
 export function projectIdOf(project) {
-    return parseEntityId(project?.id ?? project?.projectId ?? project?.project_id);
+    return parsePositiveId(project?.id ?? project?.projectId ?? project?.project_id);
 }
 
 /** Mandatory states come from their kind; a `mandatory` flag is also honoured. */
@@ -77,26 +71,26 @@ export function fieldOptionsOf(field) {
 
 export function splitOptions(value) {
     if (Array.isArray(value)) {
-        return value.map((option) => text(option).trim()).filter((option) => option !== '');
+        return value.map((option) => asString(option).trim()).filter((option) => option !== '');
     }
-    return text(value).split(',').map((option) => option.trim()).filter((option) => option !== '');
+    return asString(value).split(',').map((option) => option.trim()).filter((option) => option !== '');
 }
 
 /** Numeric user ID of a member: user objects expose `id`, membership rows `userId`. */
 export function memberUserId(member) {
     if (typeof member === 'number' || typeof member === 'string') {
-        return parseEntityId(member);
+        return parsePositiveId(member);
     }
-    return parseEntityId(member?.userId ?? member?.user?.id ?? member?.id);
+    return parsePositiveId(member?.userId ?? member?.user?.id ?? member?.id);
 }
 
 /** Human label for a member (display name preferred, then login name). */
 export function memberLabel(member) {
     if (typeof member === 'number' || typeof member === 'string') {
-        const userId = parseEntityId(member);
+        const userId = parsePositiveId(member);
         return userId === null ? 'Unknown user' : `User #${userId}`;
     }
-    const label = text(
+    const label = asString(
         member?.displayName
         ?? member?.loginName
         ?? member?.user?.displayName
@@ -115,7 +109,7 @@ export function memberLabel(member) {
  */
 export function normalizeTask(task) {
     const body = task !== null && typeof task === 'object' ? task : {};
-    const memberships = list(body.projects ?? body.memberships ?? body.projectMemberships);
+    const memberships = asArray(body.projects ?? body.memberships ?? body.projectMemberships);
     const projectIds = unique([
         ...toTextList(body.projectIds ?? body.projectIdValues ?? body.project_ids),
         ...toTextList(body.projectIdValue === undefined ? [] : [body.projectIdValue]),
@@ -129,11 +123,11 @@ export function normalizeTask(task) {
     ]).filter((state) => state !== '');
 
     return {
-        id: parseEntityId(body.id ?? body.taskId),
-        title: text(body.title),
-        description: text(body.description),
-        priority: text(body.priority),
-        created: text(body.created ?? body.createdAt ?? body.created_at),
+        id: parsePositiveId(body.id ?? body.taskId),
+        title: asString(body.title),
+        description: asString(body.description),
+        priority: asString(body.priority),
+        created: asString(body.created ?? body.createdAt ?? body.created_at),
         projectIds,
         states,
     };
@@ -141,9 +135,9 @@ export function normalizeTask(task) {
 
 function membershipProjectId(membership) {
     if (membership === null || typeof membership !== 'object') {
-        return text(membership).trim();
+        return asString(membership).trim();
     }
-    return text(
+    return asString(
         membership.projectIdValue
         ?? membership.project_id_value
         ?? membership.projectId
@@ -160,9 +154,9 @@ function membershipStateName(membership) {
     }
     const state = membership.state;
     if (state !== null && typeof state === 'object') {
-        return text(state.name ?? state.stateName ?? state.state_name).trim();
+        return asString(state.name ?? state.stateName ?? state.state_name).trim();
     }
-    return text(state ?? membership.stateName ?? membership.state_name).trim();
+    return asString(state ?? membership.stateName ?? membership.state_name).trim();
 }
 
 function toTextList(value) {
@@ -171,30 +165,14 @@ function toTextList(value) {
     }
     return value.map((entry) => {
         if (entry !== null && typeof entry === 'object') {
-            return text(entry.name ?? entry.value ?? entry.projectIdValue ?? entry.project_id_value).trim();
+            return asString(entry.name ?? entry.value ?? entry.projectIdValue ?? entry.project_id_value).trim();
         }
-        return text(entry).trim();
+        return asString(entry).trim();
     });
 }
 
 function unique(values) {
     return [...new Set(values.filter((value) => value !== ''))];
-}
-
-/** Parse a positive safe integer ID from an input value or URL parameter. */
-export function parseEntityId(value) {
-    if (typeof value === 'number') {
-        return Number.isSafeInteger(value) && value > 0 ? value : null;
-    }
-    if (typeof value !== 'string') {
-        return null;
-    }
-    const trimmed = value.trim();
-    if (!/^[0-9]+$/.test(trimmed)) {
-        return null;
-    }
-    const parsed = Number(trimmed);
-    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
 /**

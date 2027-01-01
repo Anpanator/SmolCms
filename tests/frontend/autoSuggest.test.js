@@ -3,7 +3,6 @@ import {deferred} from './mocks.js';
 import {
     attachAutoSuggest,
     AUTO_SUGGEST_DEBOUNCE_MS,
-    parseRawId,
 } from '../../public/js/autoSuggest.js';
 
 function fakeClock() {
@@ -96,26 +95,6 @@ function key(input, keyValue) {
 
 function options(component) {
     return [...component.listbox.querySelectorAll('[role="option"]')];
-}
-
-export function testRawIdParsingIsStrictAndNormalizesLeadingZeros() {
-    const valid = new Map([
-        ['1', 1],
-        [' 0001 ', 1],
-        ['0009007199254740991', Number.MAX_SAFE_INTEGER],
-        ['9007199254740991', Number.MAX_SAFE_INTEGER],
-    ]);
-    for (const [raw, expected] of valid) {
-        assertEqual(parseRawId(raw), expected, raw);
-    }
-    assertEqual(parseRawId(42), 42);
-    for (const raw of [
-        '', ' ', '0', '000', '-1', '+1', '1.0', '.5', '1e3', '1E3',
-        'abc', 'SMC-1', 'Project name', '12x', '9007199254740992',
-        '999999999999999999999999', null, undefined, {}, [],
-    ]) {
-        assertEqual(parseRawId(raw), null, String(raw));
-    }
 }
 
 export async function testThresholdTrailingDebounceRawFirstRowLimitAndAria(fixture) {

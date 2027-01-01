@@ -5,8 +5,10 @@
 import {attachAutoSuggest} from '../../autoSuggest.js';
 import {el} from '../../dom.js';
 import {clearMessage, showMessage} from '../../forms.js';
+import {parsePositiveId} from '../../ids.js';
 import {createConfirmDialog} from '../../modal.js';
-import {asObject, isTaskDetailResponse, positiveInteger, supportsTextSelection} from './normalize.js';
+import {asObject} from '../../normalize.js';
+import {isTaskDetailResponse, supportsTextSelection} from './normalize.js';
 import {loadProjectSuggestions} from './suggestions.js';
 
 export function createMembershipsController(ctx) {
@@ -308,7 +310,7 @@ export function createMembershipsController(ctx) {
             stateSelect.value = String(membership.stateId);
         }
         stateSelect.addEventListener('change', () => {
-            const stateId = positiveInteger(stateSelect.value);
+            const stateId = parsePositiveId(stateSelect.value);
             if (stateId === null) {
                 showMessage(ctx.message, 'Choose a state.');
                 return;

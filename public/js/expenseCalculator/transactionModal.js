@@ -4,6 +4,7 @@
  */
 import {patchJson, postJson, request} from '../api.js';
 import {el} from '../dom.js';
+import {parsePositiveId, parsePositiveIdNumber} from '../ids.js';
 import {
     clearMessage,
     createControlField,
@@ -76,8 +77,8 @@ export function openTransactionModal({
     isStale = () => false,
 } = {}) {
     const isEdit = transaction !== null && typeof transaction === 'object';
-    const calculationId = positiveId(calculation?.id);
-    const transactionId = isEdit ? positiveId(transaction.id) : null;
+    const calculationId = parsePositiveId(calculation?.id);
+    const transactionId = isEdit ? parsePositiveId(transaction.id) : null;
 
     const typeField = createSelectField({
         label: 'Type',
@@ -376,7 +377,7 @@ export function openTransactionModal({
 
         let frequency = 1;
         if (interval !== 'once') {
-            const parsedFrequency = parsePositiveInteger(
+            const parsedFrequency = parseBoundedPositiveInteger(
                 frequencyInput.value,
                 LIMITS.expenseFrequencyMax,
             );
@@ -391,27 +392,27 @@ export function openTransactionModal({
         let dayOfMonth = null;
         let month = null;
         if (interval === 'weekly') {
-            const parsedDayOfWeek = parsePositiveInteger(dayOfWeekField.input.value, 7);
+            const parsedDayOfWeek = parseBoundedPositiveInteger(dayOfWeekField.input.value, 7);
             if (parsedDayOfWeek === null) {
                 errors.dayOfWeek = 'Day of week must be between 1 and 7.';
             } else {
                 dayOfWeek = parsedDayOfWeek;
             }
         } else if (interval === 'monthly') {
-            const parsedDayOfMonth = parsePositiveInteger(dayOfMonthInput.value, 31);
+            const parsedDayOfMonth = parseBoundedPositiveInteger(dayOfMonthInput.value, 31);
             if (parsedDayOfMonth === null) {
                 errors.dayOfMonth = 'Day of month must be between 1 and 31.';
             } else {
                 dayOfMonth = parsedDayOfMonth;
             }
         } else if (interval === 'annually') {
-            const parsedMonth = parsePositiveInteger(monthField.input.value, 12);
+            const parsedMonth = parseBoundedPositiveInteger(monthField.input.value, 12);
             if (parsedMonth === null) {
                 errors.month = 'Month must be between 1 and 12.';
             } else {
                 month = parsedMonth;
             }
-            const parsedDayOfMonth = parsePositiveInteger(dayOfMonthInput.value, 31);
+            const parsedDayOfMonth = parseBoundedPositiveInteger(dayOfMonthInput.value, 31);
             if (parsedDayOfMonth === null) {
                 errors.dayOfMonth = 'Day of month must be between 1 and 31.';
             } else if (parsedMonth !== null && parsedDayOfMonth > daysInMonth(2024, parsedMonth)) {
@@ -584,32 +585,14 @@ function createTransactionField({label, name, control, conditional = false}) {
     });
 }
 
-function positiveId(value) {
-    if (typeof value === 'number') {
-        return Number.isSafeInteger(value) && value > 0 ? value : null;
-    }
-    if (typeof value !== 'string') {
-        return null;
-    }
-    const trimmed = value.trim();
-    if (!/^[0-9]+$/.test(trimmed)) {
-        return null;
-    }
-    const parsed = Number(trimmed);
-    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
-}
-
 function prefillInteger(value, fallback, maximum) {
-    return Number.isSafeInteger(value) && value >= 1 && value <= maximum ? value : fallback;
+    const parsed = parsePositiveIdNumber(value);
+    return parsed !== null && parsed <= maximum ? parsed : fallback;
 }
 
-function parsePositiveInteger(value, maximum) {
-    const text = String(value ?? '').trim();
-    if (!/^[0-9]+$/.test(text)) {
-        return null;
-    }
-    const number = Number(text);
-    return Number.isSafeInteger(number) && number >= 1 && number <= maximum ? number : null;
+function parseBoundedPositiveInteger(value, maximum) {
+    const parsed = parsePositiveId(value);
+    return parsed !== null && parsed <= maximum ? parsed : null;
 }
 
 function isValidCalendarDate(value) {

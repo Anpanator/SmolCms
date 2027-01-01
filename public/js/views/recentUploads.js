@@ -3,6 +3,7 @@
  * no side effects.
  */
 import {el} from '../dom.js';
+import {parsePositiveIdNumber} from '../ids.js';
 import {RoutePath} from '../routes.js';
 
 const RECENT_UPLOADS_LIMIT = 15;
@@ -27,8 +28,7 @@ export function createRecentUploadsSection() {
 
 export function renderRecentUploads(grid, recentUploads) {
     const uploads = Array.isArray(recentUploads)
-        ? recentUploads.filter((image) => Number.isSafeInteger(image?.id)
-            && image.id > 0
+        ? recentUploads.filter((image) => parsePositiveIdNumber(image?.id) !== null
             && typeof image.thumbSrc === 'string'
             && image.thumbSrc !== '').slice(0, RECENT_UPLOADS_LIMIT)
         : [];

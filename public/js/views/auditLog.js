@@ -5,8 +5,9 @@
 import {get} from '../api.js';
 import {AccessLevel, hasAccessLevel} from '../accessLevel.js';
 import {el} from '../dom.js';
+import {parsePositiveInteger} from '../ids.js';
 import {createPagination} from '../pagination.js';
-import {createPaginatedTable, parsePositiveInteger} from '../paginatedTable.js';
+import {createPaginatedTable} from '../paginatedTable.js';
 import {createSearchBox} from '../searchBox.js';
 import {createMessageBox} from '../forms.js';
 import {RoutePath, userProfileHref} from '../routes.js';

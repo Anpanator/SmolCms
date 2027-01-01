@@ -2,27 +2,7 @@
  * Expense calculator response normalization helpers. Importing this module
  * has no side effects.
  */
-
-/**
- * Parse a positive safe-integer identifier from a number or decimal string.
- *
- * @param {*} value
- * @returns {number|null}
- */
-export function positiveId(value) {
-    if (typeof value === 'number') {
-        return Number.isSafeInteger(value) && value > 0 ? value : null;
-    }
-    if (typeof value !== 'string') {
-        return null;
-    }
-    const trimmed = value.trim();
-    if (!/^[0-9]+$/.test(trimmed)) {
-        return null;
-    }
-    const parsed = Number(trimmed);
-    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
-}
+import {parsePositiveId, parsePositiveIdNumber} from '../ids.js';
 
 /**
  * Normalize a calculation record.
@@ -34,7 +14,7 @@ export function normalizeCalculation(value) {
     if (value === null || typeof value !== 'object') {
         return null;
     }
-    const id = positiveId(value.id);
+    const id = parsePositiveId(value.id);
     if (id === null) {
         return null;
     }
@@ -69,13 +49,13 @@ function normalizeTransaction(value) {
     if (value === null || typeof value !== 'object') {
         return null;
     }
-    const id = positiveId(value.id);
+    const id = parsePositiveId(value.id);
     if (id === null) {
         return null;
     }
     return {
         id,
-        calculationId: positiveId(value.calculationId),
+        calculationId: parsePositiveId(value.calculationId),
         type: value.type === 'income' ? 'income' : 'expense',
         amountCents: safeCents(value.amountCents),
         interval: ['once', 'weekly', 'monthly', 'annually'].includes(value.interval)
@@ -91,11 +71,12 @@ function normalizeTransaction(value) {
 }
 
 function positiveIntegerOr(value, fallback) {
-    return Number.isSafeInteger(value) && value >= 1 ? value : fallback;
+    return parsePositiveIdNumber(value) ?? fallback;
 }
 
 function optionalPositiveInteger(value, maximum) {
-    return Number.isSafeInteger(value) && value >= 1 && value <= maximum ? value : null;
+    const parsed = parsePositiveIdNumber(value);
+    return parsed !== null && parsed <= maximum ? parsed : null;
 }
 
 /**
@@ -128,7 +109,7 @@ export function normalizeSummary(data) {
 
 function normalizeOccurrence(value) {
     return {
-        transactionId: positiveId(value?.transactionId),
+        transactionId: parsePositiveId(value?.transactionId),
         date: typeof value?.date === 'string' ? value.date : '',
         type: value?.type === 'income' ? 'income' : 'expense',
         amountCents: safeCents(value?.amountCents),

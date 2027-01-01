@@ -13,6 +13,7 @@ import {
     setFieldErrors,
     showMessage,
 } from '../forms.js';
+import {parsePositiveId} from '../ids.js';
 import {createConfirmDialog} from '../modal.js';
 import {createProjectsSidebar} from '../projects/sidebar.js';
 import {
@@ -23,7 +24,6 @@ import {
     memberUserId,
     normalizeProjectDetail,
     normalizeProjectList,
-    parseEntityId,
     projectIdOf,
     splitOptions,
     stateIsMandatory,
@@ -52,8 +52,8 @@ export function createProjectEditView({
 } = {}) {
     const isStale = () => signal?.aborted === true;
     const params = query instanceof URLSearchParams ? query : new URLSearchParams(query);
-    const projectId = parseEntityId(params.get('project') ?? params.get('projectId'));
-    const currentUserId = parseEntityId(session?.getUser?.()?.id);
+    const projectId = parsePositiveId(params.get('project') ?? params.get('projectId'));
+    const currentUserId = parsePositiveId(session?.getUser?.()?.id);
     const sidebar = createProjectsSidebar({
         owned: [],
         assigned: [],
@@ -375,7 +375,7 @@ export function createProjectEditView({
     function renderDetail() {
         const project = detail.project;
         const projectName = typeof project?.name === 'string' ? project.name : '';
-        const ownerId = parseEntityId(project?.ownerId ?? project?.owner_id);
+        const ownerId = parsePositiveId(project?.ownerId ?? project?.owner_id);
         const isOwner = detail.isOwner === true
             || (detail.isOwner === null && currentUserId !== null && ownerId === currentUserId);
 
@@ -477,7 +477,7 @@ export function createProjectEditView({
         event.preventDefault();
         clearMessage(memberMessage);
         clearMessage(pageMessage);
-        const userId = parseEntityId(memberField.input.value);
+        const userId = parsePositiveId(memberField.input.value);
         setFieldErrors(
             {memberUserId: memberField},
             {memberUserId: userId === null ? 'Enter a numeric user ID.' : null},
@@ -566,7 +566,7 @@ export function createProjectEditView({
         event.preventDefault();
         clearMessage(transferMessage);
         clearMessage(pageMessage);
-        const ownerId = parseEntityId(ownerField.input.value);
+        const ownerId = parsePositiveId(ownerField.input.value);
         setFieldErrors(
             {ownerId: ownerField},
             {ownerId: ownerId === null ? 'Enter a numeric user ID.' : null},
@@ -625,7 +625,7 @@ export function createProjectEditView({
             return;
         }
         statesList.replaceChildren(...states.map((state) => {
-            const stateId = parseEntityId(state?.id);
+            const stateId = parsePositiveId(state?.id);
             const mandatory = stateIsMandatory(state);
             const name = typeof state?.name === 'string' ? state.name : '';
             const kind = typeof state?.kind === 'string' ? state.kind : 'custom';
@@ -734,8 +734,8 @@ export function createProjectEditView({
     }
 
     async function removeState(state, replacementSelect, button) {
-        const stateId = parseEntityId(state?.id);
-        const replacementStateId = parseEntityId(replacementSelect.value);
+        const stateId = parsePositiveId(state?.id);
+        const replacementStateId = parsePositiveId(replacementSelect.value);
         clearMessage(stateMessage);
         if (stateId === null || replacementStateId === null) {
             showMessage(stateMessage, 'Choose a replacement state.');
@@ -748,7 +748,7 @@ export function createProjectEditView({
         button.disabled = true;
         const stateName = typeof state?.name === 'string' ? state.name : `#${stateId}`;
         const replacement = detail.states.find(
-            (candidate) => parseEntityId(candidate?.id) === replacementStateId,
+            (candidate) => parsePositiveId(candidate?.id) === replacementStateId,
         );
         const replacementName = typeof replacement?.name === 'string' && replacement.name !== ''
             ? replacement.name
@@ -816,7 +816,7 @@ export function createProjectEditView({
     }
 
     function createFieldRow(field) {
-        const fieldId = parseEntityId(field?.id);
+        const fieldId = parsePositiveId(field?.id);
         const nameInput = el('input', {
             className: 'field-input project-field-name',
             attributes: {type: 'text', name: 'fieldName', 'aria-label': 'Field name'},

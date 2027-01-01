@@ -1,8 +1,5 @@
 import {assertDeepEqual, assertEqual, assertFalse, assertTrue} from './assert.js';
 import {
-    asArray,
-    asObject,
-    asText,
     buildProjectSuggestions,
     buildTaskSuggestions,
     captureDependencyDraft,
@@ -15,29 +12,11 @@ import {
     membershipForProject,
     normalizeComments,
     normalizeTaskDetail,
-    positiveInteger,
     readDynamicValue,
     supportsTextSelection,
     taskSuggestionDetails,
     taskSuggestionLabel,
 } from '../../public/js/projects/taskPanel/normalize.js';
-
-export function testShapeHelpersNormalizeOnlyCanonicalValues() {
-    assertDeepEqual(asArray([1, 2]), [1, 2]);
-    assertDeepEqual(asArray({0: 1}), []);
-    assertDeepEqual(asArray(null), []);
-    assertDeepEqual(asObject({id: 1}), {id: 1});
-    assertDeepEqual(asObject([1]), {});
-    assertDeepEqual(asObject(null), {});
-    assertEqual(asText('value'), 'value');
-    assertEqual(asText(5, 'fallback'), 'fallback');
-    assertEqual(asText(null, ''), '');
-    assertEqual(positiveInteger('07'), 7);
-    assertEqual(positiveInteger(0), null);
-    assertEqual(positiveInteger(-1), null);
-    assertEqual(positiveInteger(1.5), null);
-    assertEqual(positiveInteger('x'), null);
-}
 
 export function testProjectSuggestionsSortExcludeAndLimitDeterministically() {
     const payload = {

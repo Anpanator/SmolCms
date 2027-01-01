@@ -6,6 +6,7 @@ import {get} from '../api.js';
 import {accessLevelName} from '../accessLevel.js';
 import {el} from '../dom.js';
 import {clearMessage, createMessageBox, messageForStatus, showMessage} from '../forms.js';
+import {parsePositiveIdNumber, parsePositiveIdString} from '../ids.js';
 import {RoutePath} from '../routes.js';
 import {auditActionLabel} from './auditLog.js';
 import {createRecentUploadsSection, renderRecentUploads} from './recentUploads.js';
@@ -28,7 +29,7 @@ export function createUserProfileView({
     signal = null,
 } = {}) {
     const params = query instanceof URLSearchParams ? query : new URLSearchParams(query);
-    const profileId = parseProfileId(params.get('id'));
+    const profileId = parsePositiveIdString(params.get('id'));
     const title = el('h1', {className: 'page-title user-profile-title', children: 'Profile'});
     const actions = el('div', {className: 'user-profile-actions'});
     const status = createMessageBox();
@@ -58,7 +59,7 @@ export function createUserProfileView({
                 return;
             }
             const user = data?.user;
-            if (!Number.isSafeInteger(user?.id) || user.id !== profileId) {
+            if (parsePositiveIdNumber(user?.id) !== profileId) {
                 showMessage(status, NOT_FOUND_MESSAGE);
                 return;
             }
@@ -99,14 +100,6 @@ export function createUserProfileView({
             showMessage(status, messageForStatus(error?.status ?? 0));
         }
     }
-}
-
-function parseProfileId(raw) {
-    if (!/^[1-9][0-9]*$/.test(raw ?? '')) {
-        return null;
-    }
-    const id = Number(raw);
-    return Number.isSafeInteger(id) ? id : null;
 }
 
 function createProfileDetails(user, approvedTagSuggestions) {

@@ -5,6 +5,7 @@
  */
 import {get} from '../api.js';
 import {el} from '../dom.js';
+import {parsePositiveInteger} from '../ids.js';
 import {createImageRatingFilterControl, IMAGE_RATING_OPTIONS} from '../imageRating.js';
 import {createPagination} from '../pagination.js';
 import {createSearchView, normalizeTags} from '../search.js';
@@ -265,17 +266,6 @@ function withRatingFilter(tags, rating) {
         next.push(`rating: ${rating}`);
     }
     return next.join(',');
-}
-
-function parsePositiveInteger(value, fallback) {
-    if (typeof value === 'number') {
-        return Number.isSafeInteger(value) && value > 0 ? value : fallback;
-    }
-    if (!/^[0-9]+$/.test(value ?? '')) {
-        return fallback;
-    }
-    const parsed = Number(value);
-    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 function createGridStatus(text, kind) {

@@ -7,9 +7,9 @@ import {attachAutoSuggest} from '../../autoSuggest.js';
 import {el} from '../../dom.js';
 import {clearMessage, showMessage} from '../../forms.js';
 import {createConfirmDialog} from '../../modal.js';
+import {asObject} from '../../normalize.js';
 import {projectTaskHref} from '../../routes.js';
 import {
-    asObject,
     dependencyTitle,
     isTaskDetailResponse,
     supportsTextSelection,

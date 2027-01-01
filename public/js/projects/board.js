@@ -10,37 +10,17 @@ import {
     createMessageBox,
     showMessage,
 } from '../forms.js';
+import {parsePositiveIdNumber} from '../ids.js';
+import {asArray, asObject, asText, normalizeState} from '../normalize.js';
 
 const DONE_PAGE_SIZE = 10;
 
-function asArray(value) {
-    return Array.isArray(value) ? value : [];
-}
-
-function asObject(value) {
-    return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {};
-}
-
-function asText(value, fallback = '') {
-    return typeof value === 'string' ? value : fallback;
-}
-
 function asCount(value) {
-    return Number.isSafeInteger(value) && value > 0 ? value : 0;
+    return parsePositiveIdNumber(value) ?? 0;
 }
 
 function normalizeActiveTaskId(value) {
     return value === undefined || value === null || value === '' ? null : String(value);
-}
-
-function normalizeState(source, index) {
-    const state = asObject(source);
-    return {
-        id: state.id,
-        name: asText(state.name),
-        kind: asText(state.kind).toLowerCase(),
-        position: Number.isFinite(state.position) ? state.position : index,
-    };
 }
 
 function normalizeTask(task) {

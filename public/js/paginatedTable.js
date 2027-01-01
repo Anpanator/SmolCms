@@ -1,21 +1,7 @@
 /** Shared page/query state and asynchronous rendering for paginated tables. */
 import {isAbortError} from './api.js';
 import {clearMessage, messageForStatus, showMessage} from './forms.js';
-
-/**
- * Parse a positive safe integer or return the supplied fallback. Digit-only
- * strings with leading zeros are accepted, like the backend's page validation.
- */
-export function parsePositiveInteger(value, fallback) {
-    if (typeof value === 'number') {
-        return Number.isSafeInteger(value) && value > 0 ? value : fallback;
-    }
-    if (!/^[0-9]+$/.test(value ?? '')) {
-        return fallback;
-    }
-    const parsed = Number(value);
-    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
-}
+import {parsePositiveInteger} from './ids.js';
 
 /**
  * @param {{

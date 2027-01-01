@@ -380,7 +380,7 @@ export async function testImageViewServerErrorShowsMessage() {
 }
 
 export async function testImageViewWithoutValidIdDoesNotFetch() {
-    for (const query of ['', 'id=abc', 'id=0', 'id=-1']) {
+    for (const query of ['', 'id=abc', 'id=0', 'id=-1', 'id=01', 'id=9007199254740992']) {
         const { view, fetchMock, restore } = await createView(
             () => detailResponse(),
             query,

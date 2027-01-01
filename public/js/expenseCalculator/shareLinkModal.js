@@ -4,6 +4,7 @@
  */
 import {isAbortError} from '../api.js';
 import {el} from '../dom.js';
+import {parsePositiveIdNumber} from '../ids.js';
 import {
     clearMessage,
     createControlField,
@@ -44,7 +45,7 @@ export function openShareLinkModal({
     isStale = () => false,
     onClose = () => {},
 } = {}) {
-    const calculationId = positiveId(calculation?.id);
+    const calculationId = parsePositiveIdNumber(calculation?.id);
     const calculationKey = calculationId === null ? '' : String(calculationId);
     const titleId = `share-link-modal-title-${nextShareLinkModalTitleId++}`;
     const titleText = `Share calculation – ${String(calculation?.title ?? '')}`;
@@ -477,8 +478,4 @@ function createMetaItem(field, label, value) {
             el('dd', {children: value}),
         ],
     });
-}
-
-function positiveId(value) {
-    return Number.isSafeInteger(value) && value > 0 ? value : null;
 }

@@ -5,6 +5,7 @@
 import {postJson} from './api.js';
 import {el} from './dom.js';
 import {clearMessage, createMessageBox, messageForStatus, showMessage} from './forms.js';
+import {parsePositiveIdNumber} from './ids.js';
 import {RoutePath} from './routes.js';
 
 const RATING_URL = RoutePath.API_IMAGE_RATING;
@@ -93,7 +94,7 @@ export function createImageRatingControl({
 
     function update(image) {
         requestToken++;
-        imageId = parseImageId(image?.id);
+        imageId = parsePositiveIdNumber(image?.id);
         currentRating = normalizeRating(image?.rating);
         armed = null;
         pending = false;
@@ -213,10 +214,6 @@ export function createImageRatingFilterControl({
             button.setAttribute('aria-pressed', String(isActive));
         }
     }
-}
-
-function parseImageId(value) {
-    return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
 function normalizeRating(value) {

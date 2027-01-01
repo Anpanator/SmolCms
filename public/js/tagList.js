@@ -6,6 +6,7 @@ import {postJson} from './api.js';
 import {AccessLevel, hasAccessLevel} from './accessLevel.js';
 import {el} from './dom.js';
 import {clearMessage, createMessageBox, messageForStatus, showMessage} from './forms.js';
+import {parsePositiveIdNumber} from './ids.js';
 import {createConfirmDialog} from './modal.js';
 import {RoutePath} from './routes.js';
 import {attachTagSuggestions} from './search.js';
@@ -123,7 +124,7 @@ export function createTagList({
     }
 
     function update(image) {
-        imageId = parseImageId(image?.id);
+        imageId = parsePositiveIdNumber(image?.id);
         tags = sortedUniqueTags(image?.tags);
         render();
     }
@@ -320,10 +321,6 @@ export function createTagList({
             button.disabled = isPending;
         });
     }
-}
-
-function parseImageId(value) {
-    return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
 function buildHomePath(tag) {

@@ -9,6 +9,7 @@
 import {get} from '../api.js';
 import {el} from '../dom.js';
 import {messageForStatus, showMessage} from '../forms.js';
+import {parsePositiveIdNumber, parsePositiveIdString} from '../ids.js';
 import {formatFileSize} from '../imageDetails.js';
 import {createImageTaggingWorkspace} from '../imageTaggingWorkspace.js';
 import {shouldIgnoreHotkeyEvent} from '../hotkeys.js';
@@ -31,7 +32,7 @@ export function createImageView({
     signal = null,
     onCleanup = () => {},
 } = {}) {
-    const imageId = parseImageId(query.get('id'));
+    const imageId = parsePositiveIdString(query.get('id'));
     const search = createSearchView({
         onSearch: (tags) => navigate(buildHomePath(tags)),
         signal,
@@ -126,7 +127,7 @@ export function createImageView({
             if (signal?.aborted) {
                 return;
             }
-            const neighborId = parseNeighborId(data);
+            const neighborId = parsePositiveIdNumber(data?.id);
             if (neighborId === null) {
                 showMessage(workspace.status, direction === 'next' ? NO_NEXT_MESSAGE : NO_PREVIOUS_MESSAGE, 'info');
                 return;
@@ -152,22 +153,11 @@ export function createImageView({
     async function findPreviousImageId(id) {
         try {
             const data = await get(`${NEIGHBOR_URL}?id=${id}&direction=previous`, {signal});
-            return parseNeighborId(data);
+            return parsePositiveIdNumber(data?.id);
         } catch {
             return null;
         }
     }
-}
-
-/** Positive-integer string or null (anything else is rejected server-side with 400). */
-function parseImageId(raw) {
-    return /^[1-9][0-9]*$/.test(raw ?? '') ? Number(raw) : null;
-}
-
-/** Positive-integer neighbor id or null for missing/invalid values. */
-function parseNeighborId(data) {
-    const id = data?.id ?? null;
-    return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
 function buildHomePath(tags) {

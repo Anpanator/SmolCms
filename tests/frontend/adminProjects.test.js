@@ -10,7 +10,6 @@ import {
     normalizeProjectDetail,
     normalizeProjectList,
     normalizeTask,
-    parseEntityId,
     projectIdOf,
     stateIsMandatory,
 } from '../../public/js/projects/adminProjects.js';
@@ -120,10 +119,10 @@ export async function testMemberHelpersAndIdParsing() {
     assertEqual(memberLabel({user: {displayName: 'Nested'}}), 'Nested');
     assertEqual(memberLabel(9), 'User #9');
     assertEqual(memberLabel({userId: 8}), 'User #8');
-    assertEqual(parseEntityId(' 42 '), 42);
-    assertEqual(parseEntityId('0'), null);
-    assertEqual(parseEntityId('4.5'), null);
-    assertEqual(parseEntityId(-1), null);
+    assertEqual(projectIdOf({id: ' 42 '}), 42);
+    assertEqual(projectIdOf({id: '0'}), null);
+    assertEqual(projectIdOf({id: '4.5'}), null);
+    assertEqual(projectIdOf({id: -1}), null);
 }
 
 export async function testHandleApiErrorMapsStatusesWithoutOwningNavigation() {

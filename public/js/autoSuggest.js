@@ -3,29 +3,13 @@
  * Importing this module has no side effects.
  */
 import {el} from './dom.js';
+import {parsePositiveId} from './ids.js';
 
 export const AUTO_SUGGEST_DEBOUNCE_MS = 250;
 export const AUTO_SUGGEST_MIN_QUERY_LENGTH = 3;
 export const AUTO_SUGGEST_MAX_SUGGESTIONS = 5;
 
 let nextListboxId = 1;
-
-/**
- * Parse the only non-suggestion mutation value accepted by the task panel:
- * trimmed ASCII decimal digits representing a positive JavaScript safe integer.
- */
-export function parseRawId(value) {
-    if (typeof value !== 'string' && typeof value !== 'number') {
-        return null;
-    }
-    const normalized = String(value).trim();
-    if (!/^[0-9]+$/.test(normalized)) {
-        return null;
-    }
-    const digits = normalized.replace(/^0+(?=[0-9])/, '');
-    const id = Number(digits);
-    return Number.isSafeInteger(id) && id > 0 ? id : null;
-}
 
 /**
  * Attach a combobox/listbox to an existing text input.
@@ -261,7 +245,7 @@ export function attachAutoSuggest({
             return Promise.resolve(false);
         }
         const rawValue = input.value;
-        const id = parseRawId(rawValue);
+        const id = parsePositiveId(rawValue);
         if (id === null) {
             onInvalid(rawValue);
             return Promise.resolve(false);
@@ -290,8 +274,8 @@ export function attachAutoSuggest({
         if (destroyed || suggestion === null || suggestion === undefined) {
             return;
         }
-        const id = Number(suggestion.id);
-        if (!Number.isSafeInteger(id) || id <= 0) {
+        const id = parsePositiveId(suggestion.id);
+        if (id === null) {
             return;
         }
         close();
@@ -336,14 +320,12 @@ export function attachAutoSuggest({
                 if (source === null || typeof source !== 'object' || !filterSuggestions(source, query)) {
                     continue;
                 }
-                const rawId = source.id;
-                if ((typeof rawId !== 'number' && typeof rawId !== 'string')
-                    || (typeof rawId === 'string' && !/^[0-9]+$/.test(rawId.trim()))) {
+                const id = parsePositiveId(source.id);
+                if (id === null) {
                     continue;
                 }
-                const id = Number(rawId);
                 const label = String(formatSuggestion(source));
-                if (!Number.isSafeInteger(id) || id <= 0 || label === '' || ids.has(id)) {
+                if (label === '' || ids.has(id)) {
                     continue;
                 }
                 ids.add(id);

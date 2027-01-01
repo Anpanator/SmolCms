@@ -12,8 +12,8 @@ import {
     createMessageBox,
     showMessage,
 } from '../forms.js';
+import {parsePositiveId, parsePositiveInteger} from '../ids.js';
 import {createPagination} from '../pagination.js';
-import {parsePositiveInteger} from '../paginatedTable.js';
 import {
     fieldOptionsOf,
     fieldTypeOf,
@@ -21,7 +21,6 @@ import {
     normalizeProjectDetail,
     normalizeProjectList,
     normalizeTask,
-    parseEntityId,
     projectIdOf,
 } from '../projects/adminProjects.js';
 import {createProjectsSidebar} from '../projects/sidebar.js';
@@ -61,7 +60,7 @@ export function createProjectSearchView({
     const isStale = () => signal?.aborted === true;
     const params = query instanceof URLSearchParams ? query : new URLSearchParams(query);
     const initialPage = parsePositiveInteger(params.get('page'), 1);
-    const initialProjectId = parseEntityId(params.get('project') ?? params.get('projectId'));
+    const initialProjectId = parsePositiveId(params.get('project') ?? params.get('projectId'));
     const initialFieldValues = readFieldValuesFromParams(params);
     const sidebar = createProjectsSidebar({owned: [], assigned: [], activeProjectId: null});
 
@@ -252,7 +251,7 @@ export function createProjectSearchView({
         void submitSearch();
     });
     projectSelect.addEventListener('change', () => {
-        void loadCustomFields(parseEntityId(projectSelect.value));
+        void loadCustomFields(parsePositiveId(projectSelect.value));
     });
     resetButton.addEventListener('click', () => void resetSearch());
 
@@ -299,7 +298,7 @@ export function createProjectSearchView({
             const {owned, assigned} = normalizeProjectList(data);
             sidebar.setProjects(owned, assigned);
             populateProjectOptions([...owned, ...assigned], initialProjectId);
-            const selectedProjectId = parseEntityId(projectSelect.value);
+            const selectedProjectId = parsePositiveId(projectSelect.value);
             if (selectedProjectId !== null) {
                 await loadCustomFields(selectedProjectId, initialFieldValues);
                 if (isStale()) {
@@ -341,7 +340,7 @@ export function createProjectSearchView({
     }
 
     function hasInitialFilters() {
-        return parseEntityId(projectSelect.value) !== null
+        return parsePositiveId(projectSelect.value) !== null
             || FILTER_KEYS.some((key) => (params.get(key) ?? '').trim() !== '')
             || Object.keys(initialFieldValues).length > 0;
     }
@@ -444,7 +443,7 @@ export function createProjectSearchView({
 
     function readFilters() {
         const filters = {
-            projectId: parseEntityId(projectSelect.value),
+            projectId: parsePositiveId(projectSelect.value),
             projectIdValue: projectIdValueField.input.value.trim(),
             title: titleField.input.value.trim(),
             state: stateField.input.value.trim(),

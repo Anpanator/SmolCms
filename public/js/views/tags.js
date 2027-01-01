@@ -8,8 +8,9 @@ import {get, postJson} from '../api.js';
 import {AccessLevel, hasAccessLevel} from '../accessLevel.js';
 import {el} from '../dom.js';
 import {createConfirmDialog} from '../modal.js';
+import {parsePositiveInteger} from '../ids.js';
 import {createPagination} from '../pagination.js';
-import {createPaginatedTable, parsePositiveInteger} from '../paginatedTable.js';
+import {createPaginatedTable} from '../paginatedTable.js';
 import {createSearchView, normalizeTags} from '../search.js';
 import {
     clearMessage,

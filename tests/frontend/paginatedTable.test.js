@@ -1,7 +1,7 @@
 import {assertEqual, assertTrue} from './assert.js';
 import {el} from '../../public/js/dom.js';
 import {createPagination} from '../../public/js/pagination.js';
-import {createPaginatedTable, parsePositiveInteger} from '../../public/js/paginatedTable.js';
+import {createPaginatedTable} from '../../public/js/paginatedTable.js';
 
 function createTable(fetchPage, {initialPage = 1, initialQuery = '', signal = null} = {}) {
     const body = document.createElement('tbody');
@@ -27,24 +27,6 @@ function createTable(fetchPage, {initialPage = 1, initialQuery = '', signal = nu
         signal,
     });
     return {body, listMessage, pagination, table};
-}
-
-export function testParsePositiveIntegerUsesSafeFallbacks() {
-    assertEqual(parsePositiveInteger('3', 1), 3);
-    assertEqual(parsePositiveInteger(4, 1), 4);
-    assertEqual(parsePositiveInteger('0', 1), 1);
-    assertEqual(parsePositiveInteger('00', 1), 1);
-    assertEqual(parsePositiveInteger('9007199254740992', 1), 1);
-    assertEqual(parsePositiveInteger('-1', 1), 1);
-    assertEqual(parsePositiveInteger('1.5', 1), 1);
-    assertEqual(parsePositiveInteger('1e3', 1), 1);
-    assertEqual(parsePositiveInteger('', 1), 1);
-    assertEqual(parsePositiveInteger(null, 1), 1);
-}
-
-export function testParsePositiveIntegerAcceptsLeadingZerosLikeTheBackend() {
-    assertEqual(parsePositiveInteger('01', 1), 1);
-    assertEqual(parsePositiveInteger('007', 1), 7);
 }
 
 export async function testPaginatedTableUpdatesRowsAndQueryState() {

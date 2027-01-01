@@ -5,6 +5,7 @@
  * the current browser origin only when displaying or copying them.
  */
 import {get, postJson, request} from './api.js';
+import {parsePositiveIdNumber} from './ids.js';
 import {projectApiPath, RoutePath} from './routes.js';
 
 const EXPENSE_CALCULATOR_PAGE = 'expense_calculator';
@@ -20,7 +21,7 @@ export function normalizeShareLink(value) {
     if (!isPlainObject(value)) {
         return null;
     }
-    const id = positiveInteger(value.id);
+    const id = parsePositiveIdNumber(value.id);
     if (id === null) {
         return null;
     }
@@ -110,7 +111,7 @@ export async function createShareLink(payload, options = {}) {
 
 /** Deletes one owner-scoped share link. */
 export async function deleteShareLink(shareLinkId, options = {}) {
-    const id = positiveInteger(shareLinkId);
+    const id = parsePositiveIdNumber(shareLinkId);
     if (id === null) {
         throw new TypeError('Share link ID must be a positive integer.');
     }
@@ -206,10 +207,6 @@ function normalizeParameters(value) {
 
 function isPlainObject(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function positiveInteger(value) {
-    return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
 function isRelativePageUrl(value) {

@@ -6,7 +6,8 @@
 import {createApiClient, get, isAbortError, postJson} from '../api.js';
 import {AccessLevel, hasAccessLevel} from '../accessLevel.js';
 import {el} from '../dom.js';
-import {normalizeCalculation, positiveId} from '../expenseCalculator/model.js';
+import {normalizeCalculation} from '../expenseCalculator/model.js';
+import {parsePositiveId, parsePositiveIdString} from '../ids.js';
 import {openShareLinkModal} from '../expenseCalculator/shareLinkModal.js';
 import {openTransactionModal} from '../expenseCalculator/transactionModal.js';
 import {createExpenseWorkspace} from '../expenseCalculator/workspace.js';
@@ -51,7 +52,7 @@ export function createExpenseCalculatorView({
     const shareToken = initialParams.get(SHARE_QUERY_PARAM);
     if (shareToken !== null && shareToken !== '') {
         return createSharedExpenseCalculatorView({
-            calculationId: parseUrlCalculationId(initialParams.get(CALCULATION_QUERY_PARAM)),
+            calculationId: parsePositiveIdString(initialParams.get(CALCULATION_QUERY_PARAM)),
             shareToken,
             signal,
             onCleanup,
@@ -78,7 +79,7 @@ export function createExpenseCalculatorView({
     }
 
     const initialCalculation = initialParams.get(CALCULATION_QUERY_PARAM);
-    const initialCalculationId = parseUrlCalculationId(initialCalculation);
+    const initialCalculationId = parsePositiveIdString(initialCalculation);
     const baseQueryParams = new URLSearchParams(initialParams);
     let pendingInitialCalculation = initialCalculation !== null;
     let calculations = [];
@@ -316,7 +317,7 @@ export function createExpenseCalculatorView({
     }
 
     async function selectCalculation(id, {updateUrl = true} = {}) {
-        const calculationId = positiveId(id);
+        const calculationId = parsePositiveId(id);
         if (calculationId === null || isStale()) {
             return;
         }
@@ -844,12 +845,4 @@ function buildSharedSummaryUrl(calculationId, shareToken, summaryParams) {
         params.set(key, value);
     }
     return `${RoutePath.API_SHARED_EXPENSE_CALCULATION_SUMMARY}?${params.toString()}`;
-}
-
-function parseUrlCalculationId(value) {
-    if (typeof value !== 'string' || !/^[1-9][0-9]*$/.test(value)) {
-        return null;
-    }
-    const parsed = Number(value);
-    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }

@@ -6,6 +6,7 @@
 import {defaultApi} from '../api.js';
 import {el} from '../dom.js';
 import {messageForStatus} from '../forms.js';
+import {parsePositiveId} from '../ids.js';
 import {projectApiPath, projectBoardHref, projectTaskHref, RoutePath} from '../routes.js';
 import {createProjectBoard, DONE_PAGE_SIZE} from '../projects/board.js';
 import {createProjectsSidebar} from '../projects/sidebar.js';
@@ -44,11 +45,6 @@ function writeAutoRefreshPreference(storage, enabled) {
     } catch {
         // Browser storage can be unavailable or full; the in-memory toggle still works.
     }
-}
-
-function parseProjectId(value) {
-    const projectId = Number(value);
-    return Number.isSafeInteger(projectId) && projectId > 0 ? projectId : null;
 }
 
 function boardUrl(projectId, doneOffset = 0, filters = {q: ''}) {
@@ -95,8 +91,8 @@ export function createProjectBoardView({
 } = {}) {
     const {get, postJson} = api;
     const params = query instanceof URLSearchParams ? query : new URLSearchParams(query);
-    const projectId = parseProjectId(params.get('project'));
-    const initialTaskId = parseProjectId(params.get('task'));
+    const projectId = parsePositiveId(params.get('project'));
+    const initialTaskId = parsePositiveId(params.get('task'));
     let panel = null;
     let activeTaskId = null;
     let filters = {q: ''};
@@ -431,7 +427,7 @@ export function createProjectBoardView({
 
     async function openTask(taskId, {pushHistory = true} = {}) {
         const operation = ++panelActionId;
-        const parsedTaskId = parseProjectId(taskId);
+        const parsedTaskId = parsePositiveId(taskId);
         if (parsedTaskId === null) {
             return false;
         }
@@ -504,8 +500,8 @@ export function createProjectBoardView({
     }
 
     function openRelatedTask(taskReference) {
-        const targetProjectId = parseProjectId(taskReference?.projectId);
-        const targetTaskId = parseProjectId(taskReference?.taskId);
+        const targetProjectId = parsePositiveId(taskReference?.projectId);
+        const targetTaskId = parsePositiveId(taskReference?.taskId);
         const href = projectTaskHref(targetProjectId, targetTaskId);
         if (href === null) {
             return undefined;

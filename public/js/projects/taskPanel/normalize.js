@@ -2,36 +2,12 @@
  * Pure response normalizers, suggestion builders, formatters, and form-value
  * helpers for the task panel. Importing this module has no side effects.
  */
-
-export function asArray(value) {
-    return Array.isArray(value) ? value : [];
-}
-
-export function asObject(value) {
-    return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {};
-}
-
-export function asText(value, fallback = '') {
-    return typeof value === 'string' ? value : fallback;
-}
-
-export function positiveInteger(value) {
-    const number = Number(value);
-    return Number.isSafeInteger(number) && number > 0 ? number : null;
-}
+import {parsePositiveId} from '../../ids.js';
+import {asArray, asObject, asText, normalizeState} from '../../normalize.js';
 
 function nonNegativeInteger(value) {
     const number = Number(value);
     return Number.isSafeInteger(number) && number >= 0 ? number : 0;
-}
-
-function suggestionId(value) {
-    if ((typeof value !== 'number' && typeof value !== 'string')
-        || (typeof value === 'string' && !/^[0-9]+$/.test(value.trim()))) {
-        return null;
-    }
-    const id = Number(value);
-    return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
 function compareSuggestionNames(left, right) {
@@ -57,7 +33,7 @@ export function buildProjectSuggestions(payload, excludedProjectIds) {
     const suggestions = [...asArray(data.owned), ...asArray(data.assigned)]
         .map((project) => {
             const source = asObject(project);
-            const id = suggestionId(source.id);
+            const id = parsePositiveId(source.id);
             const name = asText(source.name, '');
             const taskShort = asText(source.taskShort, '');
             return id === null || excludedProjectIds.has(String(id))
@@ -71,11 +47,11 @@ export function buildProjectSuggestions(payload, excludedProjectIds) {
 
 export function taskSuggestionDetails(task, activeProjectId) {
     const source = asObject(task);
-    const id = suggestionId(source.id);
+    const id = parsePositiveId(source.id);
     const projects = asArray(source.projects)
         .map((project) => {
             const membership = asObject(project);
-            const projectId = suggestionId(membership.projectId);
+            const projectId = parsePositiveId(membership.projectId);
             return projectId === null ? null : {
                 projectId,
                 name: asText(membership.projectName, ''),
@@ -126,16 +102,6 @@ export function buildTaskSuggestions(payload, activeProjectId, excludedTaskIds) 
         })
         .filter((suggestion) => suggestion !== null)
         .slice(0, SUGGESTION_LIMIT);
-}
-
-function normalizeState(source, index) {
-    const state = asObject(source);
-    return {
-        id: state.id,
-        name: asText(state.name),
-        kind: asText(state.kind).toLowerCase(),
-        position: Number.isFinite(state.position) ? state.position : index,
-    };
 }
 
 function normalizeStates(value) {
@@ -280,7 +246,7 @@ export function normalizeTaskDetail(payload, activeProjectId) {
         title: asText(task.title),
         description: asText(task.description),
         priority: Number.isFinite(task.priority) ? task.priority : 10,
-        revision: positiveInteger(task.revision) ?? 1,
+        revision: parsePositiveId(task.revision) ?? 1,
         created: asText(task.created),
         memberships: normalizeMemberships(task),
         fields: normalizeFields(task),

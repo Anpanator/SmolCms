@@ -1,3 +1,5 @@
+import {parsePositiveId, parsePositiveIdNumber} from './ids.js';
+
 /** Static project API description served from public/. */
 export const PROJECT_API_SPEC_HREF = '/public/openapi/projects.json';
 
@@ -128,7 +130,7 @@ export const RoutePath = Object.freeze({
 
 /** Build the public profile URL for a valid positive user ID. */
 export function userProfileHref(userId) {
-    return Number.isSafeInteger(userId) && userId > 0
+    return parsePositiveIdNumber(userId) !== null
         ? `${RoutePath.USER_PROFILE}?id=${userId}`
         : null;
 }
@@ -144,16 +146,11 @@ export function projectEditHref(projectId) {
 
 /** Board URL that opens one task in the task panel. */
 export function projectTaskHref(projectId, taskId) {
-    const project = positiveId(projectId);
-    const task = positiveId(taskId);
+    const project = parsePositiveId(projectId);
+    const task = parsePositiveId(taskId);
     return project === null || task === null
         ? null
         : `${projectBoardHref(project)}&task=${task}`;
-}
-
-function positiveId(value) {
-    const id = Number(value);
-    return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
 /** Fill `{placeholders}` in one of the project API route constants. */

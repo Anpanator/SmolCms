@@ -3,9 +3,9 @@
  * suggestions. Pure sorting/filtering lives in normalize.js.
  */
 import {get} from '../../api.js';
+import {asObject} from '../../normalize.js';
 import {RoutePath} from '../../routes.js';
 import {
-    asObject,
     buildProjectSuggestions,
     buildTaskSuggestions,
 } from './normalize.js';

@@ -6,8 +6,9 @@ import {get, postJson} from '../api.js';
 import {AccessLevel, accessLevelName, hasAccessLevel} from '../accessLevel.js';
 import {el} from '../dom.js';
 import {createConfirmDialog, createModal} from '../modal.js';
+import {parsePositiveInteger} from '../ids.js';
 import {createPagination} from '../pagination.js';
-import {createPaginatedTable, parsePositiveInteger} from '../paginatedTable.js';
+import {createPaginatedTable} from '../paginatedTable.js';
 import {executeWithReauth, ReauthError} from '../reauth.js';
 import {createSearchBox} from '../searchBox.js';
 import {

@@ -5,6 +5,7 @@
 import {get, postJson} from './api.js';
 import {el} from './dom.js';
 import {clearMessage, createMessageBox, messageForStatus, showMessage} from './forms.js';
+import {parsePositiveIdNumber} from './ids.js';
 import {RoutePath} from './routes.js';
 import {uniqueTagNames} from './tagNames.js';
 
@@ -123,7 +124,7 @@ export function createQuickTagsView({
     }
 
     function updateImage(nextImageId, tags) {
-        imageId = Number.isSafeInteger(nextImageId) && nextImageId > 0 ? nextImageId : null;
+        imageId = parsePositiveIdNumber(nextImageId);
         activeTags = new Set(uniqueTagNames(tags));
         renderButtons();
     }
