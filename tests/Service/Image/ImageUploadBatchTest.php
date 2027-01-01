@@ -3,20 +3,27 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Image;
 
+use PDO;
 use SmolCms\Data\Business\Service;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Upload\ImageUploadFailure;
 use SmolCms\Exception\InvalidStateException;
+use SmolCms\Service\Core\CaseConverter;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\AuditLogQueryService;
+use SmolCms\Service\DB\EntityAttributeProcessor;
 use SmolCms\Service\DB\ImageEntityService;
+use SmolCms\Service\DB\QueryBuilder;
 use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\ImageUploadService;
+use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Validation\ImageUploadValidator;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
+use SmolCms\TestUtils\TestServices\DuplicateOnRecheckHook;
+use SmolCms\TestUtils\TestServices\DuplicateOnRecheckImageEntityService;
 use SmolCms\TestUtils\TestServices\UploadAllowingImageUploadValidator;
 
 class ImageUploadBatchTest extends FunctionalTestCase
@@ -35,6 +42,9 @@ class ImageUploadBatchTest extends FunctionalTestCase
     #[Autowire]
     private AuditLogQueryService $auditLogQueryService;
 
+    #[Autowire]
+    private DuplicateOnRecheckHook $duplicateOnRecheckHook;
+
     private int $userId;
 
     public static function setUpBeforeClass(): void
@@ -49,6 +59,21 @@ class ImageUploadBatchTest extends FunctionalTestCase
                 identifier: FileSystemAccessService::class,
                 parameters: [...FS_APP_LEVEL_WHITELIST, self::TEST_FILES],
             ),
+            new Service(
+                identifier: DuplicateOnRecheckHook::class,
+            ),
+            new Service(
+                identifier: ImageEntityService::class,
+                class: DuplicateOnRecheckImageEntityService::class,
+                parameters: [
+                    PDO::class,
+                    CaseConverter::class,
+                    QueryBuilder::class,
+                    EntityAttributeProcessor::class,
+                    TagAssociationService::class,
+                    DuplicateOnRecheckHook::class,
+                ],
+            ),
         );
     }
 
@@ -59,6 +84,7 @@ class ImageUploadBatchTest extends FunctionalTestCase
         $userData = $this->sessionService->getUserData();
         self::assertNotNull($userData);
         $this->userId = $userData->id;
+        $this->duplicateOnRecheckHook->reset();
         ImageTestUtils::cleanImageDirs();
     }
 
@@ -137,6 +163,23 @@ class ImageUploadBatchTest extends FunctionalTestCase
         self::assertFileDoesNotExist(
             IMAGE_STORAGE_DIR . '/' . hash('sha256', (string)file_get_contents($file->tempPath)) . '.png',
         );
+    }
+
+    public function testUploadBatchRejectsADuplicateFoundByTheTransactionRecheck(): void
+    {
+        $file = ImageTestUtils::createUploadedFile('race.png', 'image.png');
+        $content = (string)file_get_contents(self::TEST_FILES . '/image.png');
+        $checksum = hash('sha256', $content);
+        $this->duplicateOnRecheckHook->duplicateOnCall = 2;
+
+        $result = $this->imageUploadService->uploadBatch([$file], $this->userId);
+
+        self::assertSame(ImageUploadFailure::DUPLICATE, $result->failure);
+        self::assertSame([], $result->images);
+        self::assertSame(2, $this->duplicateOnRecheckHook->calls);
+        self::assertSame([], $this->imageEntityService->findByStatus(ImageStatus::PENDING));
+        self::assertFileDoesNotExist(IMAGE_STORAGE_DIR . '/' . $checksum . '.png');
+        self::assertSame([], $this->imageUploadAuditContexts());
     }
 
     public function testUploadBatchRejectsAnUnknownImageType(): void

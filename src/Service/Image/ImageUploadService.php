@@ -100,8 +100,50 @@ readonly class ImageUploadService
             });
         }
 
-        /** @var list<array{content: string, checksum: string, imageType: ImageType}> $prepared */
-        $prepared = [];
+        $stagedUploads = $this->stageUploadBatch($files);
+        if ($stagedUploads instanceof ImageUploadFailure) {
+            return ImageUploadResult::failed($stagedUploads);
+        }
+
+        // One lookup covers every checksum in the batch, before any image is
+        // decoded or written. The store rechecks under the write lock below.
+        $checksums = array_column($stagedUploads, 'checksum');
+        if ($this->imageEntityService->findExistingChecksums($checksums) !== []) {
+            return ImageUploadResult::failed(ImageUploadFailure::DUPLICATE);
+        }
+
+        try {
+            $storedImages = $this->storePreparedImages(
+                $this->prepareUploadedImages($stagedUploads),
+                $userId,
+                preflightDuplicates: false,
+            );
+        } catch (DuplicateImageException) {
+            return ImageUploadResult::failed(ImageUploadFailure::DUPLICATE);
+        }
+
+        return ImageUploadResult::uploaded($storedImages);
+    }
+
+    private function assertUserId(int $userId): void
+    {
+        if ($userId < 1) {
+            throw new InvalidStateException('Cannot upload an image without an authenticated user.');
+        }
+    }
+
+    /**
+     * Reads, hashes, size-checks, and type-detects every file in the batch
+     * before any image is decoded or stored. Returns the staged uploads in
+     * request order, or the first expected validation failure.
+     *
+     * @param list<UploadedFile> $files
+     * @return list<array{content: string, checksum: string, imageType: ImageType}>|ImageUploadFailure
+     */
+    private function stageUploadBatch(array $files): array|ImageUploadFailure
+    {
+        /** @var list<array{content: string, checksum: string, imageType: ImageType}> $staged */
+        $staged = [];
         $checksums = [];
         $totalBytes = 0;
         $maxTotalBytes = $this->imageUploadValidator->getMaxTotalBytes();
@@ -110,7 +152,7 @@ readonly class ImageUploadService
             try {
                 $content = $this->fileSystemAccessService->readFile($file->tempPath);
             } catch (FileAccessException) {
-                return ImageUploadResult::failed(ImageUploadFailure::UNREADABLE);
+                return ImageUploadFailure::UNREADABLE;
             }
 
             // Hash the bytes once from the single read. The checksum flows into
@@ -118,59 +160,48 @@ readonly class ImageUploadService
             // content a second time.
             $checksum = hash('sha256', $content);
             if (isset($checksums[$checksum])) {
-                return ImageUploadResult::failed(ImageUploadFailure::DUPLICATE);
+                return ImageUploadFailure::DUPLICATE;
             }
             $checksums[$checksum] = true;
 
             $totalBytes += strlen($content);
             if ($totalBytes > $maxTotalBytes) {
-                return ImageUploadResult::failed(ImageUploadFailure::TOO_LARGE);
+                return ImageUploadFailure::TOO_LARGE;
             }
 
             $imageType = $this->imageTypeDetectionFacade->getImageType($content);
             if ($imageType === null) {
-                return ImageUploadResult::failed(ImageUploadFailure::INVALID_FILE);
+                return ImageUploadFailure::INVALID_FILE;
             }
 
-            $prepared[] = [
+            $staged[] = [
                 'content' => $content,
                 'checksum' => $checksum,
                 'imageType' => $imageType,
             ];
         }
 
-        // One lookup covers every checksum in the batch, before any image is
-        // decoded or written. The store rechecks under the write lock below.
-        if ($this->imageEntityService->findExistingChecksums(array_keys($checksums)) !== []) {
-            return ImageUploadResult::failed(ImageUploadFailure::DUPLICATE);
-        }
+        return $staged;
+    }
 
-        $images = [];
+    /**
+     * Decodes every staged upload once to verify it and capture its dimensions.
+     *
+     * @param list<array{content: string, checksum: string, imageType: ImageType}> $stagedUploads
+     * @return list<PreparedImage>
+     */
+    private function prepareUploadedImages(array $stagedUploads): array
+    {
         $preparedImages = [];
-        foreach ($prepared as $upload) {
+        foreach ($stagedUploads as $upload) {
             $preparedImages[] = $this->prepareImage(
                 $upload['content'],
                 $upload['imageType'],
                 $upload['checksum'],
             );
         }
-        try {
-            $storedImages = $this->storePreparedImages($preparedImages, $userId, preflightDuplicates: false);
-        } catch (DuplicateImageException) {
-            return ImageUploadResult::failed(ImageUploadFailure::DUPLICATE);
-        }
-        foreach ($storedImages as $image) {
-            $images[] = $image;
-        }
 
-        return ImageUploadResult::uploaded($images);
-    }
-
-    private function assertUserId(int $userId): void
-    {
-        if ($userId < 1) {
-            throw new InvalidStateException('Cannot upload an image without an authenticated user.');
-        }
+        return $preparedImages;
     }
 
     /**
@@ -235,45 +266,7 @@ readonly class ImageUploadService
 
                 $images = [];
                 foreach ($uploads as $upload) {
-                    $entity = new ImageEntity(
-                        id: null,
-                        userId: $userId,
-                        uploadDate: new DateTime(),
-                        status: ImageStatus::PENDING,
-                        checksum: $upload->checksum,
-                        originalExtension: $upload->imageType->getFileExtension(),
-                        thumbFilename: null,
-                        sampleFilename: null,
-                        downloadFilename: null,
-                        width: $upload->width,
-                        height: $upload->height,
-                        format: $upload->imageType->getFileExtension(),
-                        fileSize: strlen($upload->content),
-                    );
-                    $this->imageEntityService->saveAsNew($entity);
-                    $entityId = $entity->getId();
-                    if ($entityId === null) {
-                        throw new InvalidStateException('The uploaded image was saved without an ID.');
-                    }
-                    // Track the write attempt before touching the filesystem:
-                    // storage may write the content-addressed file and then throw,
-                    // and the catch below must still remove that original after
-                    // the transaction rolls back.
-                    $written[] = $upload;
-                    $this->imageStorageService->storeOriginal(
-                        $upload->content,
-                        $upload->imageType,
-                        $upload->width,
-                        $upload->height,
-                        $upload->checksum,
-                    );
-                    $this->tagAssociationService->attachTagToImage($entityId, 'tagme');
-                    $context = 'image_id=' . $entityId;
-                    if ($this->contextService->getContext(ContextKey::AUTHENTICATED_VIA_API) === true) {
-                        $context .= ';via=api';
-                    }
-                    $this->auditLogService->record($userId, AuditActionType::IMAGE_UPLOADED, $context);
-                    $images[] = $entity;
+                    $images[] = $this->storePreparedImage($upload, $userId, $written);
                 }
 
                 return $images;
@@ -284,6 +277,59 @@ readonly class ImageUploadService
             }
             throw $exception;
         }
+    }
+
+    /**
+     * Creates the entity row, original file, tag association, and audit entry
+     * for one prepared upload.
+     *
+     * @param list<PreparedImage> $written
+     */
+    private function storePreparedImage(
+        PreparedImage $upload,
+        int           $userId,
+        array         &$written,
+    ): ImageEntity {
+        $entity = new ImageEntity(
+            id: null,
+            userId: $userId,
+            uploadDate: new DateTime(),
+            status: ImageStatus::PENDING,
+            checksum: $upload->checksum,
+            originalExtension: $upload->imageType->getFileExtension(),
+            thumbFilename: null,
+            sampleFilename: null,
+            downloadFilename: null,
+            width: $upload->width,
+            height: $upload->height,
+            format: $upload->imageType->getFileExtension(),
+            fileSize: strlen($upload->content),
+        );
+        $this->imageEntityService->saveAsNew($entity);
+        $entityId = $entity->getId();
+        if ($entityId === null) {
+            throw new InvalidStateException('The uploaded image was saved without an ID.');
+        }
+        // Track the write attempt before touching the filesystem:
+        // storage may write the content-addressed file and then throw,
+        // and the cleanup in storePreparedImages() must still remove that
+        // original after the transaction rolls back.
+        $written[] = $upload;
+        $this->imageStorageService->storeOriginal(
+            $upload->content,
+            $upload->imageType,
+            $upload->width,
+            $upload->height,
+            $upload->checksum,
+        );
+        $this->tagAssociationService->attachTagToImage($entityId, 'tagme');
+        $context = 'image_id=' . $entityId;
+        if ($this->contextService->getContext(ContextKey::AUTHENTICATED_VIA_API) === true) {
+            $context .= ';via=api';
+        }
+        $this->auditLogService->record($userId, AuditActionType::IMAGE_UPLOADED, $context);
+
+        return $entity;
     }
 
     /** @param list<string> $checksums */
