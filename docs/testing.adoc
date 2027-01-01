@@ -59,8 +59,9 @@ user), `#[Autowire]`, and `registerTestServices()` (call
 
 Build fixtures through entity services and shared helpers (`UserFixtureTrait`,
 `ProjectTaskFixtureTrait`, `ImageTestUtils`, `FileSystemTestUtils`,
-`IdTestUtils`). Raw SQL is limited to schema/DDL tests, CLI migration and backup
-tests, trigger fault injection, and concurrency tests that bypass services.
+`IdTestUtils`, `SessionCookieCaptureTrait`). Raw SQL is limited to schema/DDL
+tests, CLI migration and backup tests, trigger fault injection, and concurrency
+tests that bypass services.
 Tests load `private/init/init_sqlite.sql` only; call `loadImportedTagSeed()`
 when the reference tags from `import_tags.sql` are needed. Upload tests stub
 `ImageUploadValidator` because `is_uploaded_file()` fails outside real uploads.

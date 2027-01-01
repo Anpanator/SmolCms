@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace SmolCms\Test\Controller;
 
 use DateTime;
-use ReflectionProperty;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
@@ -17,11 +16,13 @@ use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ProjectTaskFixtureTrait;
+use SmolCms\TestUtils\SessionCookieCaptureTrait;
 use SmolCms\TestUtils\TaskControllerTestTrait;
 
 class TaskApiAuthTest extends FunctionalTestCase
 {
     use ProjectTaskFixtureTrait;
+    use SessionCookieCaptureTrait;
     use TaskControllerTestTrait;
 
     #[Autowire]
@@ -138,39 +139,34 @@ class TaskApiAuthTest extends FunctionalTestCase
         $sessionBefore = $_SESSION;
         $headers = [HttpHeader::AUTHORIZATION->value => 'Bearer ' . $apiKey];
 
-        $cookieEmitterProperty = new ReflectionProperty(SessionService::class, 'cookieEmitter');
-        $previousCookieEmitter = $cookieEmitterProperty->getValue($this->sessionService);
-        $emittedCookies = [];
-        $this->sessionService->setCookieEmitter(
-            static function (string $name, string $value, array $options) use (&$emittedCookies): void {
-                $emittedCookies[] = ['name' => $name, 'value' => $value, 'options' => $options];
+        [$created, $suggested] = $this->withCapturedSessionCookies(
+            $this->sessionService,
+            function () use ($projectId, $headers): array {
+                return [
+                    $this->simulateApiRequest(
+                        HttpMethod::POST,
+                        '/api/projects/tasks',
+                        [
+                            'title' => 'Isolated API task',
+                            'priority' => 5,
+                            'projectIds' => [$projectId],
+                        ],
+                        $headers,
+                    ),
+                    $this->simulateApiRequest(
+                        HttpMethod::GET,
+                        '/api/projects/tasks/suggest',
+                        ['q' => 'Isolated'],
+                        $headers,
+                    ),
+                ];
             },
         );
-        try {
-            $created = $this->simulateApiRequest(
-                HttpMethod::POST,
-                '/api/projects/tasks',
-                [
-                    'title' => 'Isolated API task',
-                    'priority' => 5,
-                    'projectIds' => [$projectId],
-                ],
-                $headers,
-            );
-            $suggested = $this->simulateApiRequest(
-                HttpMethod::GET,
-                '/api/projects/tasks/suggest',
-                ['q' => 'Isolated'],
-                $headers,
-            );
-        } finally {
-            $cookieEmitterProperty->setValue($this->sessionService, $previousCookieEmitter);
-        }
 
         self::assertSame(HttpStatus::CREATED, $created->getStatus());
         self::assertSame(HttpStatus::OK, $suggested->getStatus());
         self::assertSame('Isolated API task', $this->decode($suggested)['tasks'][0]['title']);
-        self::assertSame([], $emittedCookies, 'API key authentication must not emit a session cookie.');
+        self::assertSame([], $this->capturedSessionCookies(), 'API key authentication must not emit a session cookie.');
         self::assertSame(PHP_SESSION_NONE, session_status());
         self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);
         self::assertSame($sessionBefore, $_SESSION, 'API key authentication must not write session data.');

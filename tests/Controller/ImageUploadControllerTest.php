@@ -5,7 +5,6 @@ namespace SmolCms\Test\Controller;
 
 use DateTime;
 use PDO;
-use ReflectionProperty;
 use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
@@ -35,6 +34,7 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\LoginWithAccessLevel;
+use SmolCms\TestUtils\SessionCookieCaptureTrait;
 
 readonly class TestImageUploadValidator extends ImageUploadValidator
 {
@@ -47,6 +47,7 @@ readonly class TestImageUploadValidator extends ImageUploadValidator
 class ImageUploadControllerTest extends FunctionalTestCase
 {
     use LoginWithAccessLevel;
+    use SessionCookieCaptureTrait;
 
     private Url $uploadUrl;
 
@@ -273,21 +274,12 @@ class ImageUploadControllerTest extends FunctionalTestCase
             'An API-key-only request must not carry a session cookie.',
         );
 
-        $cookieEmitterProperty = new ReflectionProperty(SessionService::class, 'cookieEmitter');
-        $previousCookieEmitter = $cookieEmitterProperty->getValue($this->sessionService);
-        $emittedCookies = [];
-        $this->sessionService->setCookieEmitter(
-            static function (string $name, string $value, array $options) use (&$emittedCookies): void {
-                $emittedCookies[] = ['name' => $name, 'value' => $value, 'options' => $options];
-            },
+        $response = $this->withCapturedSessionCookies(
+            $this->sessionService,
+            fn(): Response => $this->simulateRequest($request),
         );
-        try {
-            $response = $this->simulateRequest($request);
-        } finally {
-            $cookieEmitterProperty->setValue($this->sessionService, $previousCookieEmitter);
-        }
 
-        self::assertSame([], $emittedCookies, 'API key authentication must not emit a session cookie.');
+        self::assertSame([], $this->capturedSessionCookies(), 'API key authentication must not emit a session cookie.');
         self::assertSame(HttpStatus::CREATED, $response->getStatus());
         self::assertSame(PHP_SESSION_NONE, session_status(), 'API key authentication must not start a PHP session.');
         self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);

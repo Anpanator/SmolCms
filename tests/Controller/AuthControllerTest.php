@@ -5,6 +5,7 @@ namespace SmolCms\Test\Controller;
 
 use DateTime;
 use PDO;
+use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
@@ -16,6 +17,7 @@ use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
+use SmolCms\Service\Core\Clock;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\RateLimitService;
@@ -23,11 +25,15 @@ use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\TestServices\ControllableClock;
 
 class AuthControllerTest extends FunctionalTestCase
 {
     #[Autowire]
     private UserService $userService;
+
+    #[Autowire]
+    private Clock $clock;
 
     #[Autowire]
     private SessionService $sessionService;
@@ -43,6 +49,27 @@ class AuthControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private SessionEntityService $sessionEntityService;
+
+    private ControllableClock $controllableClock;
+
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+        self::registerTestServices(
+            new Service(
+                identifier: Clock::class,
+                class: ControllableClock::class,
+            ),
+        );
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        self::assertInstanceOf(ControllableClock::class, $this->clock);
+        $this->controllableClock = $this->clock;
+        $this->controllableClock->setNow(new DateTime());
+    }
 
     public function testPostAction_SuccessfulLogin(): void
     {
@@ -254,9 +281,7 @@ class AuthControllerTest extends FunctionalTestCase
         $loginName = 'absolute-session-' . bin2hex(random_bytes(4));
         $this->loginUser($loginName, 'Absolute Session User');
         self::assertNotNull($this->sessionService->getUserData());
-        $key = (new \ReflectionClass(SessionService::class))->getConstant('KEY_ABSOLUTE_EXPIRES_AT');
-        self::assertIsString($key);
-        $_SESSION[$key] = time() - 1;
+        $this->controllableClock->setNow(new DateTime('+31 days'));
 
         $response = $this->simulateRequest(new Request(
             url: new Url(protocol: 'https', host: 'localhost', path: '/api/session'),

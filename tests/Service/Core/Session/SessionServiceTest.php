@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Core\Session;
 
+use DateTime;
 use PHPUnit\Framework\MockObject\Stub;
-use ReflectionClass;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Service\Core\RequestSchemeResolver;
@@ -13,12 +13,18 @@ use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\TrustedProxyMatcher;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\TestUtils\Attributes\Stub as StubAttribute;
+use SmolCms\TestUtils\SessionCookieCaptureTrait;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\TestServices\ControllableClock;
 
 class SessionServiceTest extends SimpleTestCase
 {
+    use SessionCookieCaptureTrait;
+
     #[StubAttribute(AuditLogService::class)]
     private AuditLogService|Stub $auditLogService;
+
+    private ControllableClock $clock;
 
     private SessionService $sessionService;
 
@@ -52,7 +58,8 @@ class SessionServiceTest extends SimpleTestCase
             $_SERVER['SERVER_PORT'],
         );
 
-        $this->sessionService = new SessionService();
+        $this->clock = new ControllableClock();
+        $this->sessionService = new SessionService(clock: $this->clock);
     }
 
     protected function tearDown(): void
@@ -108,17 +115,14 @@ class SessionServiceTest extends SimpleTestCase
         $_SESSION = [];
         $_COOKIE[SessionService::SESSION_NAME] = $sessionId;
 
-        $emittedCookie = null;
-        $this->sessionService->setCookieEmitter(
-            static function (string $name, string $value, array $options) use (&$emittedCookie): void {
-                $emittedCookie = ['name' => $name, 'value' => $value, 'options' => $options];
-            },
-        );
         $beforeResume = time();
 
-        $this->sessionService->resumeSession();
+        $this->withCapturedSessionCookies($this->sessionService, function (): void {
+            $this->sessionService->resumeSession();
+        });
 
         $afterResume = time();
+        $emittedCookie = $this->capturedSessionCookies()[0] ?? null;
         self::assertIsArray($emittedCookie);
         self::assertSame(SessionService::SESSION_NAME, $emittedCookie['name']);
         self::assertSame($sessionId, $emittedCookie['value']);
@@ -140,16 +144,11 @@ class SessionServiceTest extends SimpleTestCase
         self::assertTrue(session_write_close());
         $_SESSION = [];
         $_COOKIE[SessionService::SESSION_NAME] = $sessionId;
-        $cookieWasEmitted = false;
-        $sessionService->setCookieEmitter(
-            static function () use (&$cookieWasEmitted): void {
-                $cookieWasEmitted = true;
-            },
-        );
+        $this->withCapturedSessionCookies($sessionService, static function () use ($sessionService): void {
+            $sessionService->resumeSession();
+        });
 
-        $sessionService->resumeSession();
-
-        self::assertFalse($cookieWasEmitted);
+        self::assertSame([], $this->capturedSessionCookies());
         self::assertSame(PHP_SESSION_ACTIVE, session_status());
     }
 
@@ -207,7 +206,7 @@ class SessionServiceTest extends SimpleTestCase
         $this->sessionService->startSession();
 
         self::assertNull($this->sessionService->getCsrfToken());
-        self::assertNull($_SESSION[$this->getCsrfTokenKey()] ?? null);
+        self::assertFalse($this->sessionService->validateCsrfToken('anonymous-token'));
     }
 
     public function testSetUserDataCreatesAStableCsrfToken(): void
@@ -226,23 +225,33 @@ class SessionServiceTest extends SimpleTestCase
     {
         $this->sessionService->startSession();
         $this->sessionService->setUserData(new SessionUserData(9, 'Legacy User'));
-        unset($_SESSION[$this->getCsrfTokenKey()]);
+        $legacyToken = $this->sessionService->getCsrfToken();
+        self::assertIsString($legacyToken);
+        $_SESSION = array_filter(
+            $_SESSION,
+            static fn(mixed $value): bool => $value !== $legacyToken,
+        );
 
         $token = $this->sessionService->getCsrfToken();
 
         self::assertIsString($token);
-        self::assertSame($token, $_SESSION[$this->getCsrfTokenKey()] ?? null);
+        self::assertNotSame($legacyToken, $token);
+        self::assertSame($token, $this->sessionService->getCsrfToken());
+        self::assertTrue($this->sessionService->validateCsrfToken($token));
+        self::assertFalse($this->sessionService->validateCsrfToken($legacyToken));
     }
 
     public function testDestroySessionClearsTheCsrfToken(): void
     {
         $this->sessionService->startSession();
         $this->sessionService->setUserData(new SessionUserData(9, 'CSRF User'));
-        self::assertNotNull($this->sessionService->getCsrfToken());
+        $token = $this->sessionService->getCsrfToken();
+        self::assertIsString($token);
 
         $this->sessionService->destroySession();
 
-        self::assertArrayNotHasKey($this->getCsrfTokenKey(), $_SESSION);
+        self::assertFalse($this->sessionService->validateCsrfToken($token));
+        self::assertNull($this->sessionService->getCsrfToken());
     }
 
     public function testLogoutRecordsAuditForDirectServiceCall(): void
@@ -278,36 +287,34 @@ class SessionServiceTest extends SimpleTestCase
 
     public function testStartSession_StoresAbsoluteLifetime(): void
     {
-        $before = time();
+        $start = new DateTime('2027-01-01 12:00:00');
+        $this->clock->setNow($start);
 
         $this->sessionService->startSession();
 
-        $key = $this->getAbsoluteExpiryKey();
-        $expiresAt = $_SESSION[$key] ?? null;
-        self::assertIsInt($expiresAt);
-        self::assertGreaterThanOrEqual($before + 30 * 24 * 60 * 60, $expiresAt);
-        self::assertLessThanOrEqual(time() + 30 * 24 * 60 * 60, $expiresAt);
         self::assertFalse($this->sessionService->isAbsoluteLifetimeExceeded());
+        $this->clock->setNow((clone $start)->modify('+30 days - 1 second'));
+        self::assertFalse($this->sessionService->isAbsoluteLifetimeExceeded());
+        $this->clock->setNow((clone $start)->modify('+30 days'));
+        self::assertTrue($this->sessionService->isAbsoluteLifetimeExceeded());
     }
 
     public function testResumeSession_RejectsSessionPastAbsoluteLifetimeAndDeletesCookie(): void
     {
+        $start = new DateTime('2027-01-01 12:00:00');
+        $this->clock->setNow($start);
         $this->sessionService->startSession();
         $sessionId = session_id();
         $this->sessionService->setUserData(new SessionUserData(1, 'Expired User'));
-        $_SESSION[$this->getAbsoluteExpiryKey()] = time() - 1;
         self::assertTrue(session_write_close());
 
         $_SESSION = [];
         $_COOKIE[SessionService::SESSION_NAME] = $sessionId;
-        $emittedCookies = [];
-        $this->sessionService->setCookieEmitter(
-            static function (string $name, string $value, array $options) use (&$emittedCookies): void {
-                $emittedCookies[] = ['name' => $name, 'value' => $value, 'options' => $options];
-            },
-        );
-
-        $this->sessionService->resumeSession();
+        $this->clock->setNow((clone $start)->modify('+30 days'));
+        $this->withCapturedSessionCookies($this->sessionService, function (): void {
+            $this->sessionService->resumeSession();
+        });
+        $emittedCookies = $this->capturedSessionCookies();
 
         self::assertSame(PHP_SESSION_NONE, session_status());
         self::assertSame([], $_SESSION);
@@ -319,25 +326,25 @@ class SessionServiceTest extends SimpleTestCase
 
     public function testIsAbsoluteLifetimeExceeded_InitializesMissingDeadline(): void
     {
+        $start = new DateTime('2027-01-01 12:00:00');
+        $this->clock->setNow($start);
         $this->sessionService->startSession();
-        $key = $this->getAbsoluteExpiryKey();
-        unset($_SESSION[$key]);
+        $_SESSION = [];
 
         self::assertFalse($this->sessionService->isAbsoluteLifetimeExceeded());
-        self::assertIsInt($_SESSION[$key]);
+        $this->clock->setNow((clone $start)->modify('+29 days'));
+        self::assertFalse($this->sessionService->isAbsoluteLifetimeExceeded());
+        $this->clock->setNow((clone $start)->modify('+30 days'));
+        self::assertTrue($this->sessionService->isAbsoluteLifetimeExceeded());
     }
 
     public function testDestroySession_EmitsExpiredCookieWithAllAttributes(): void
     {
-        $emittedCookies = [];
-        $this->sessionService->setCookieEmitter(
-            static function (string $name, string $value, array $options) use (&$emittedCookies): void {
-                $emittedCookies[] = ['name' => $name, 'value' => $value, 'options' => $options];
-            },
-        );
-        $this->sessionService->startSession();
-
-        $this->sessionService->destroySession();
+        $this->withCapturedSessionCookies($this->sessionService, function (): void {
+            $this->sessionService->startSession();
+            $this->sessionService->destroySession();
+        });
+        $emittedCookies = $this->capturedSessionCookies();
 
         self::assertCount(1, $emittedCookies);
         $cookie = $emittedCookies[0];
@@ -353,14 +360,10 @@ class SessionServiceTest extends SimpleTestCase
     public function testDiscardStaleSessionCookie_EmitsExpiredCookieWithSameSite(): void
     {
         $_COOKIE[SessionService::SESSION_NAME] = 'stale-session-id';
-        $emittedCookies = [];
-        $this->sessionService->setCookieEmitter(
-            static function (string $name, string $value, array $options) use (&$emittedCookies): void {
-                $emittedCookies[] = ['name' => $name, 'value' => $value, 'options' => $options];
-            },
-        );
-
-        $this->sessionService->discardStaleSessionCookie();
+        $this->withCapturedSessionCookies($this->sessionService, function (): void {
+            $this->sessionService->discardStaleSessionCookie();
+        });
+        $emittedCookies = $this->capturedSessionCookies();
 
         self::assertArrayNotHasKey(SessionService::SESSION_NAME, $_COOKIE);
         self::assertCount(1, $emittedCookies);
@@ -452,13 +455,10 @@ class SessionServiceTest extends SimpleTestCase
         $_SESSION = [];
         $_COOKIE[SessionService::SESSION_NAME] = $sessionId;
 
-        $emittedCookie = null;
-        $sessionService->setCookieEmitter(
-            static function (string $name, string $value, array $options) use (&$emittedCookie): void {
-                $emittedCookie = ['name' => $name, 'value' => $value, 'options' => $options];
-            },
-        );
-        $sessionService->resumeSession();
+        $this->withCapturedSessionCookies($sessionService, static function () use ($sessionService): void {
+            $sessionService->resumeSession();
+        });
+        $emittedCookie = $this->capturedSessionCookies()[0] ?? null;
         self::assertIsArray($emittedCookie);
         self::assertSame($sessionId, $emittedCookie['value']);
 
@@ -471,18 +471,16 @@ class SessionServiceTest extends SimpleTestCase
         return $this->resumeAndGetEmittedCookie($sessionService)['options']['secure'] === true;
     }
 
-    private function getAbsoluteExpiryKey(): string
+    public function testCookieEmitterCanBeInjectedAndCleared(): void
     {
-        $key = (new ReflectionClass(SessionService::class))->getConstant('KEY_ABSOLUTE_EXPIRES_AT');
-        self::assertIsString($key);
-        return $key;
-    }
+        $emitter = static function (string $name, string $value, array $options): void {
+        };
 
-    private function getCsrfTokenKey(): string
-    {
-        $key = (new ReflectionClass(SessionService::class))->getConstant('KEY_CSRF_TOKEN');
-        self::assertIsString($key);
-        return $key;
+        $this->sessionService->setCookieEmitter($emitter);
+        self::assertSame($emitter, $this->sessionService->getCookieEmitter());
+
+        $this->sessionService->setCookieEmitter(null);
+        self::assertNull($this->sessionService->getCookieEmitter());
     }
 
     public function testDestroySession_ClearsDataAndClosesSession(): void

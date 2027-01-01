@@ -3,15 +3,16 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Core\Startup;
 
-use ReflectionProperty;
 use SmolCms\Service\Core\Session\SessionHandler;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\Startup\ResumeSessionStartupAction;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\SessionCookieCaptureTrait;
 
 class ResumeSessionStartupActionTest extends FunctionalTestCase
 {
+    use SessionCookieCaptureTrait;
     #[Autowire]
     private SessionHandler $sessionHandler;
 
@@ -40,22 +41,12 @@ class ResumeSessionStartupActionTest extends FunctionalTestCase
 
     public function testRunAction_WithoutCookieDoesNotStartSessionOrEmitCookie(): void
     {
-        $emitterProperty = new ReflectionProperty(SessionService::class, 'cookieEmitter');
-        $previousEmitter = $emitterProperty->getValue($this->sessionService);
-        $emittedCookies = [];
-        $this->sessionService->setCookieEmitter(
-            static function (string $name, string $value, array $options) use (&$emittedCookies): void {
-                $emittedCookies[] = ['name' => $name, 'value' => $value, 'options' => $options];
-            },
-        );
-        try {
+        $this->withCapturedSessionCookies($this->sessionService, function (): void {
             $action = new ResumeSessionStartupAction($this->sessionService, $this->sessionHandler);
             $action->runAction();
-        } finally {
-            $emitterProperty->setValue($this->sessionService, $previousEmitter);
-        }
+        });
 
-        self::assertSame([], $emittedCookies);
+        self::assertSame([], $this->capturedSessionCookies());
         self::assertSame(PHP_SESSION_NONE, session_status());
     }
 

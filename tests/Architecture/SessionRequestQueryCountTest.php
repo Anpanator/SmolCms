@@ -6,7 +6,6 @@ namespace SmolCms\Test\Architecture;
 
 use DateTime;
 use PDO;
-use ReflectionClass;
 use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
@@ -16,6 +15,7 @@ use SmolCms\Data\Constant\RouteEnum;
 use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
+use SmolCms\Service\Core\Clock;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\Startup\ResumeSessionStartupAction;
 use SmolCms\Service\DB\ApiKeyService;
@@ -23,6 +23,7 @@ use SmolCms\Service\DB\SessionEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\TestServices\ControllableClock;
 use SmolCms\TestUtils\TestServices\QueryCountingPdo;
 
 class SessionRequestQueryCountTest extends FunctionalTestCase
@@ -45,6 +46,11 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
     #[Autowire]
     private ApiKeyService $apiKeyService;
 
+    #[Autowire]
+    private Clock $clock;
+
+    private ControllableClock $controllableClock;
+
     /** @var array<string, mixed> */
     private array $originalCookie;
 
@@ -55,16 +61,25 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
     public static function setUpBeforeClass(): void
     {
         parent::setUpBeforeClass();
-        self::registerTestServices(new Service(
-            identifier: PDO::class,
-            class: QueryCountingPdo::class,
-            parameters: ['sqlite::memory:'],
-        ));
+        self::registerTestServices(
+            new Service(
+                identifier: PDO::class,
+                class: QueryCountingPdo::class,
+                parameters: ['sqlite::memory:'],
+            ),
+            new Service(
+                identifier: Clock::class,
+                class: ControllableClock::class,
+            ),
+        );
     }
 
     protected function setUp(): void
     {
         parent::setUp();
+        self::assertInstanceOf(ControllableClock::class, $this->clock);
+        $this->controllableClock = $this->clock;
+        $this->controllableClock->setNow(new DateTime());
         $this->originalCookie = $_COOKIE;
         $this->originalGcProbability = ini_get('session.gc_probability');
         $this->originalGcDivisor = ini_get('session.gc_divisor');
@@ -295,7 +310,7 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
     public function testExpiredSessionIsDestroyedWithoutLoadingItsUser(): void
     {
         $this->loginUser('query-count-expired', 'Query Count Expired');
-        $_SESSION[$this->absoluteExpiryKey()] = time() - 1;
+        $this->controllableClock->setNow(new DateTime('+31 days'));
         $sessionId = $this->persistSessionForNextRequest();
         $this->queryCountingPdo()->resetQueries();
 
@@ -389,14 +404,6 @@ class SessionRequestQueryCountTest extends FunctionalTestCase
             url: new Url(protocol: 'https', host: 'localhost', path: $route->path()),
             method: HttpMethod::GET,
         ));
-    }
-
-    private function absoluteExpiryKey(): string
-    {
-        $key = (new ReflectionClass(SessionService::class))->getConstant('KEY_ABSOLUTE_EXPIRES_AT');
-        self::assertIsString($key);
-
-        return $key;
     }
 
     private function queryCountingPdo(): QueryCountingPdo

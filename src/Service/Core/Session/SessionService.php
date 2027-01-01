@@ -76,10 +76,19 @@ class SessionService
         $this->clock = $clock ?? new Clock();
     }
 
-    /** Injects a cookie emitter for environments where response headers cannot be observed. */
-    public function setCookieEmitter(Closure $cookieEmitter): void
+    /**
+     * Injects a cookie emitter for environments where response headers cannot be
+     * observed. Pass null to restore PHP's setcookie().
+     */
+    public function setCookieEmitter(?Closure $cookieEmitter): void
     {
         $this->cookieEmitter = $cookieEmitter;
+    }
+
+    /** Returns the injected cookie emitter, or null when PHP's setcookie() is used. */
+    public function getCookieEmitter(): ?Closure
+    {
+        return $this->cookieEmitter;
     }
 
     /** Injects the headers-sent probe so tests can exercise both branches without a subclass. */
@@ -389,7 +398,7 @@ class SessionService
             }
             return false;
         }
-        return time() >= $expiresAt;
+        return $this->clock->now()->getTimestamp() >= $expiresAt;
     }
 
     public function destroySession(): void
@@ -949,7 +958,8 @@ class SessionService
         if (is_int($_SESSION[self::KEY_ABSOLUTE_EXPIRES_AT] ?? null)) {
             return;
         }
-        $_SESSION[self::KEY_ABSOLUTE_EXPIRES_AT] = time() + self::ABSOLUTE_SESSION_LIFETIME;
+        $_SESSION[self::KEY_ABSOLUTE_EXPIRES_AT] =
+            $this->clock->now()->getTimestamp() + self::ABSOLUTE_SESSION_LIFETIME;
     }
 
     /**

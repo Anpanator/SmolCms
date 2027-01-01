@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace SmolCms\Test\Controller;
 
 use DateTime;
-use ReflectionProperty;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\HttpContentType;
 use SmolCms\Data\Constant\HttpHeader;
@@ -26,10 +25,12 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\ProjectTaskFixtureTrait;
+use SmolCms\TestUtils\SessionCookieCaptureTrait;
 
 class ProjectControllerTest extends FunctionalTestCase
 {
     use ProjectTaskFixtureTrait;
+    use SessionCookieCaptureTrait;
 
     #[Autowire]
     private UserService $userService;
@@ -835,45 +836,40 @@ class ProjectControllerTest extends FunctionalTestCase
         ));
         $sessionBefore = $_SESSION;
         $headers = [HttpHeader::AUTHORIZATION->value => 'Bearer ' . $apiKey];
-        $cookieEmitterProperty = new ReflectionProperty(SessionService::class, 'cookieEmitter');
-        $previousCookieEmitter = $cookieEmitterProperty->getValue($this->sessionService);
-        $emittedCookies = [];
-        $this->sessionService->setCookieEmitter(
-            static function (string $name, string $value, array $options) use (&$emittedCookies): void {
-                $emittedCookies[] = ['name' => $name, 'value' => $value, 'options' => $options];
+        [$listResponse, $createResponse, $filteredListResponse] = $this->withCapturedSessionCookies(
+            $this->sessionService,
+            function () use ($headers): array {
+                return [
+                    $this->simulateApiRequest(
+                        HttpMethod::GET,
+                        '/api/projects',
+                        null,
+                        null,
+                        $headers,
+                    ),
+                    $this->simulateApiRequest(
+                        HttpMethod::POST,
+                        '/api/projects',
+                        ['name' => 'API Key Project', 'slug' => 'api-key-project', 'taskShort' => 'AK'],
+                        null,
+                        $headers,
+                    ),
+                    $this->simulateApiRequest(
+                        HttpMethod::GET,
+                        '/api/projects',
+                        null,
+                        ['q' => 'API Key'],
+                        $headers,
+                    ),
+                ];
             },
         );
-        try {
-            $listResponse = $this->simulateApiRequest(
-                HttpMethod::GET,
-                '/api/projects',
-                null,
-                null,
-                $headers,
-            );
-            $createResponse = $this->simulateApiRequest(
-                HttpMethod::POST,
-                '/api/projects',
-                ['name' => 'API Key Project', 'slug' => 'api-key-project', 'taskShort' => 'AK'],
-                null,
-                $headers,
-            );
-            $filteredListResponse = $this->simulateApiRequest(
-                HttpMethod::GET,
-                '/api/projects',
-                null,
-                ['q' => 'API Key'],
-                $headers,
-            );
-        } finally {
-            $cookieEmitterProperty->setValue($this->sessionService, $previousCookieEmitter);
-        }
         self::assertSame(HttpStatus::OK, $listResponse->getStatus());
         self::assertSame(HttpStatus::CREATED, $createResponse->getStatus());
         self::assertSame(HttpStatus::OK, $filteredListResponse->getStatus());
         self::assertCount(1, $this->decode($filteredListResponse)['owned']);
         self::assertTrue($this->decode($createResponse)['isOwner']);
-        self::assertSame([], $emittedCookies, 'API key authentication must not emit a session cookie.');
+        self::assertSame([], $this->capturedSessionCookies(), 'API key authentication must not emit a session cookie.');
         self::assertSame(PHP_SESSION_NONE, session_status());
         self::assertSame($sessionBefore, $_SESSION, 'API key authentication must not write session data.');
         self::assertSame($userId, $this->requestIdentityService->getUserId());
