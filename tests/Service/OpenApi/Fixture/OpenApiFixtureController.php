@@ -6,6 +6,7 @@ namespace SmolCms\Controller\Project;
 
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Response\Response;
+use SmolCms\Test\Service\OpenApi\Fixture\Conflict\OpenApiFixtureRequest as ConflictingOpenApiFixtureRequest;
 use SmolCms\Test\Service\OpenApi\Fixture\OpenApiFixtureRequest;
 
 /**
@@ -16,6 +17,11 @@ use SmolCms\Test\Service\OpenApi\Fixture\OpenApiFixtureRequest;
 final readonly class OpenApiFixtureController
 {
     public function createAction(OpenApiFixtureRequest $request, string $projectId): Response
+    {
+        return new Response(HttpStatus::NO_CONTENT);
+    }
+
+    public function createConflictingAction(ConflictingOpenApiFixtureRequest $request, string $projectId): Response
     {
         return new Response(HttpStatus::NO_CONTENT);
     }

@@ -36,6 +36,12 @@ final readonly class ProjectOpenApiGenerator
     private const string PROJECT_CONTROLLER_NAMESPACE = 'SmolCms\\Controller\\Project\\';
     private const string SCHEMA_REFERENCE_PREFIX = '#/components/schemas/';
     private const array METHOD_ORDER = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+    private const array REQUEST_BODY_METHODS = [
+        HttpMethod::POST,
+        HttpMethod::PUT,
+        HttpMethod::PATCH,
+        HttpMethod::DELETE,
+    ];
     private const array IGNORED_REQUEST_PROPERTIES = ['rawRequest', 'files'];
 
     public function __construct(
@@ -48,10 +54,21 @@ final readonly class ProjectOpenApiGenerator
      */
     public function generate(): array
     {
-        $paths = [];
         $schemas = [];
         $tags = [];
+        $paths = $this->collectPaths($schemas, $tags);
 
+        return $this->buildDocument($this->sortPaths($paths), $schemas, $tags);
+    }
+
+    /**
+     * @param array<string, array<string, mixed>> $schemas
+     * @param array<string, true> $tags
+     * @return array<string, array<string, array<string, mixed>>>
+     */
+    private function collectPaths(array &$schemas, array &$tags): array
+    {
+        $paths = [];
         foreach ($this->routingConfiguration->getRoutes() as $route) {
             if (!$this->isProjectController($route->controller)) {
                 continue;
@@ -67,7 +84,15 @@ final readonly class ProjectOpenApiGenerator
             $tags[$operation['tags'][0]] = true;
             $paths[$route->path][strtolower($route->method->value)] = $operation;
         }
+        return $paths;
+    }
 
+    /**
+     * @param array<string, array<string, array<string, mixed>>> $paths
+     * @return array<string, array<string, array<string, mixed>>>
+     */
+    private function sortPaths(array $paths): array
+    {
         ksort($paths);
         $methodOrder = array_flip(self::METHOD_ORDER);
         foreach ($paths as $path => $operations) {
@@ -78,7 +103,17 @@ final readonly class ProjectOpenApiGenerator
             );
             $paths[$path] = $operations;
         }
+        return $paths;
+    }
 
+    /**
+     * @param array<string, array<string, array<string, mixed>>> $paths
+     * @param array<string, array<string, mixed>> $schemas
+     * @param array<string, true> $tags
+     * @return array<string, mixed>
+     */
+    private function buildDocument(array $paths, array $schemas, array $tags): array
+    {
         ksort($schemas);
         ksort($tags);
 
@@ -146,15 +181,7 @@ final readonly class ProjectOpenApiGenerator
      */
     public function schemaForRequestClass(string $requestClass): array
     {
-        [$properties, $required] = $this->requestBodyProperties($requestClass, []);
-        $schema = [
-            'type' => 'object',
-            'properties' => $properties,
-        ];
-        if ($required !== []) {
-            $schema['required'] = $required;
-        }
-        return $schema;
+        return $this->requestSchema($requestClass, []);
     }
 
     private function isProjectController(string $controller): bool
@@ -173,56 +200,15 @@ final readonly class ProjectOpenApiGenerator
      */
     private function buildOperation(ReflectionMethod $handler, Route $route, array &$schemas): array
     {
-        $operationId = $this->operationId($route->controller, $handler->getName());
-        $tag = $this->tag($route->controller);
         $pathParameters = $this->pathParameterNames($route->path);
-        $parameters = [];
-        foreach ($pathParameters as $name) {
-            $parameters[] = $this->pathParameter($handler, $name);
-        }
-
         $requestClass = $this->requestClass($handler);
-        $operation = [
-            'tags' => [$tag],
-            'operationId' => $operationId,
-            'summary' => $this->summary($handler->getName()),
-            'responses' => $this->responses($handler->getName(), $route->method),
-        ];
+        $parameters = $this->operationParameters($handler, $requestClass, $pathParameters);
+        $operation = $this->operationMetadata($handler, $route);
 
         if ($requestClass !== null) {
-            $parameters = array_merge(
-                $parameters,
-                $this->queryParameters($requestClass, $pathParameters),
-            );
-
-            if (in_array($route->method, [HttpMethod::POST, HttpMethod::PUT, HttpMethod::PATCH, HttpMethod::DELETE], true)) {
-                [$properties, $required] = $this->requestBodyProperties($requestClass, $pathParameters);
-                if ($properties !== []) {
-                    $schema = [
-                        'type' => 'object',
-                        'properties' => $properties,
-                    ];
-                    if ($required !== []) {
-                        $schema['required'] = $required;
-                    }
-
-                    $shortName = (new ReflectionClass($requestClass))->getShortName();
-                    if (isset($schemas[$shortName]) && $schemas[$shortName] !== $schema) {
-                        throw new LogicException(
-                            "Request DTOs with the short name '$shortName' produce conflicting schemas."
-                        );
-                    }
-                    $schemas[$shortName] = $schema;
-
-                    $operation['requestBody'] = [
-                        'required' => true,
-                        'content' => [
-                            'application/json' => [
-                                'schema' => ['$ref' => self::SCHEMA_REFERENCE_PREFIX . $shortName],
-                            ],
-                        ],
-                    ];
-                }
+            $requestBody = $this->requestBody($requestClass, $route->method, $pathParameters, $schemas);
+            if ($requestBody !== null) {
+                $operation['requestBody'] = $requestBody;
             }
         }
 
@@ -233,22 +219,115 @@ final readonly class ProjectOpenApiGenerator
         return $operation;
     }
 
+    /**
+     * @return array<string, mixed>
+     */
+    private function operationMetadata(ReflectionMethod $handler, Route $route): array
+    {
+        return [
+            'tags' => [$this->tag($route->controller)],
+            'operationId' => $this->operationId($route->controller, $handler->getName()),
+            'summary' => $this->summary($handler->getName()),
+            'responses' => $this->responses($handler->getName(), $route->method),
+        ];
+    }
+
+    /**
+     * @param list<string> $pathParameters
+     * @return list<array<string, mixed>>
+     */
+    private function operationParameters(
+        ReflectionMethod $handler,
+        ?string $requestClass,
+        array $pathParameters,
+    ): array {
+        $parameters = array_map($this->pathParameter($handler, ?), $pathParameters);
+        if ($requestClass === null) {
+            return $parameters;
+        }
+        return array_merge($parameters, $this->queryParameters($requestClass, $pathParameters));
+    }
+
+    /**
+     * @param list<string> $pathParameters
+     * @param array<string, array<string, mixed>> $schemas
+     * @return array<string, mixed>|null
+     */
+    private function requestBody(
+        string $requestClass,
+        HttpMethod $method,
+        array $pathParameters,
+        array &$schemas,
+    ): ?array {
+        if (!in_array($method, self::REQUEST_BODY_METHODS, true)) {
+            return null;
+        }
+
+        $schema = $this->requestSchema($requestClass, $pathParameters);
+        if ($schema['properties'] === []) {
+            return null;
+        }
+
+        $shortName = $this->registerSchema($schemas, $requestClass, $schema);
+        return [
+            'required' => true,
+            'content' => [
+                'application/json' => [
+                    'schema' => ['$ref' => self::SCHEMA_REFERENCE_PREFIX . $shortName],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @param array<string, array<string, mixed>> $schemas
+     * @param array<string, mixed> $schema
+     */
+    private function registerSchema(array &$schemas, string $requestClass, array $schema): string
+    {
+        $shortName = (new ReflectionClass($requestClass))->getShortName();
+        if (isset($schemas[$shortName]) && $schemas[$shortName] !== $schema) {
+            throw new LogicException(
+                "Request DTOs with the short name '$shortName' produce conflicting schemas."
+            );
+        }
+        $schemas[$shortName] = $schema;
+        return $shortName;
+    }
+
+    /**
+     * @param list<string> $pathParameters
+     * @return array<string, mixed>
+     */
+    private function requestSchema(string $requestClass, array $pathParameters): array
+    {
+        [$properties, $required] = $this->requestBodyProperties($requestClass, $pathParameters);
+        $schema = [
+            'type' => 'object',
+            'properties' => $properties,
+        ];
+        if ($required !== []) {
+            $schema['required'] = $required;
+        }
+        return $schema;
+    }
+
     private function operationId(string $controller, string $handler): string
     {
-        $controllerName = (new ReflectionClass($controller))->getShortName();
-        $baseName = str_ends_with($controllerName, 'Controller')
-            ? substr($controllerName, 0, -strlen('Controller'))
-            : $controllerName;
-        return lcfirst($baseName) . ucfirst($handler);
+        return lcfirst($this->controllerBaseName($controller)) . ucfirst($handler);
     }
 
     private function tag(string $controller): string
     {
+        return $this->controllerBaseName($controller) . 's';
+    }
+
+    private function controllerBaseName(string $controller): string
+    {
         $controllerName = (new ReflectionClass($controller))->getShortName();
-        $baseName = str_ends_with($controllerName, 'Controller')
+        return str_ends_with($controllerName, 'Controller')
             ? substr($controllerName, 0, -strlen('Controller'))
             : $controllerName;
-        return $baseName . 's';
     }
 
     private function summary(string $handler): string

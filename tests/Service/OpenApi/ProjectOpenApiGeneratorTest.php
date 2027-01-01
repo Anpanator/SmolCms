@@ -6,6 +6,7 @@ namespace SmolCms\Test\Service\OpenApi;
 
 require_once __DIR__ . '/Fixture/OpenApiFixtureController.php';
 
+use LogicException;
 use PHPUnit\Framework\MockObject\MockObject;
 use SmolCms\Config\RoutingConfiguration;
 use SmolCms\Controller\Project\OpenApiFixtureController;
@@ -579,6 +580,51 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
             $spec['components']['schemas']['OpenApiFixtureRequest'],
         );
         self::assertSame('Created', $operation['responses']['201']['description']);
+    }
+
+    public function testPathsAreSorted(): void
+    {
+        $this->customRoutingConfiguration
+            ->method('getRoutes')
+            ->willReturn([
+                'Z' => new Route('/api/projects/z', HttpMethod::POST, OpenApiFixtureController::class, 'createAction'),
+                'A' => new Route('/api/projects/a', HttpMethod::GET, OpenApiFixtureController::class, 'createAction'),
+                'M' => new Route('/api/projects/m', HttpMethod::DELETE, OpenApiFixtureController::class, 'createAction'),
+            ]);
+        $generator = new ProjectOpenApiGenerator($this->customRoutingConfiguration);
+        $spec = $generator->generate();
+
+        self::assertSame(
+            ['/api/projects/a', '/api/projects/m', '/api/projects/z'],
+            array_keys($spec['paths']),
+        );
+    }
+
+    public function testConflictingRequestSchemasWithTheSameShortNameAreRejected(): void
+    {
+        $this->customRoutingConfiguration
+            ->method('getRoutes')
+            ->willReturn([
+                'FIRST' => new Route(
+                    path: '/api/projects/{projectId}/fixture',
+                    method: HttpMethod::POST,
+                    controller: OpenApiFixtureController::class,
+                    handler: 'createAction',
+                ),
+                'SECOND' => new Route(
+                    path: '/api/projects/{projectId}/conflict',
+                    method: HttpMethod::POST,
+                    controller: OpenApiFixtureController::class,
+                    handler: 'createConflictingAction',
+                ),
+            ]);
+        $generator = new ProjectOpenApiGenerator($this->customRoutingConfiguration);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage(
+            "Request DTOs with the short name 'OpenApiFixtureRequest' produce conflicting schemas."
+        );
+        $generator->generate();
     }
 
     public function testJsonOutputIsValidAndDeterministic(): void
