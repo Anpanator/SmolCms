@@ -52,7 +52,7 @@ readonly class ProjectCleanupService extends EntityService
      */
     public function deleteWholeProjects(array $projectIds): array
     {
-        $projectIds = array_values(array_unique($projectIds));
+        $projectIds = $projectIds |> array_unique(...) |> array_values(...);
         if ($projectIds === []) {
             throw new InvalidStateException('At least one project ID is required for whole-unit cleanup.');
         }

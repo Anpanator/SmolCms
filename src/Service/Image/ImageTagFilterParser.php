@@ -34,7 +34,7 @@ final readonly class ImageTagFilterParser
             }
             $negated = str_starts_with($segment, '-');
             if ($negated) {
-                $segment = trim(substr($segment, 1));
+                $segment = $segment |> substr(?, 1) |> trim(...);
             }
             if ($segment === '') {
                 return ImageTagFilter::matchingNothing();
@@ -104,7 +104,7 @@ final readonly class ImageTagFilterParser
                 return null;
             }
             $comparison = $modifierComparison;
-            $value = trim(substr($value, 1));
+            $value = $value |> substr(?, 1) |> trim(...);
             if ($value === '') {
                 return null;
             }

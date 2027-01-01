@@ -67,6 +67,6 @@ final class ProjectCleanupExecutor implements CliCommandExecutor
             return null;
         }
 
-        return array_values(array_unique($projectIds));
+        return $projectIds |> array_unique(...) |> array_values(...);
     }
 }

@@ -131,7 +131,7 @@ class QueryCriteria
         $this->type = self::TYPE_INSERT_SELECT;
         $this->insertSelect = [
             'targetEntity' => $targetEntityClass,
-            'columns' => array_values(array_unique($targetColumns)),
+            'columns' => $targetColumns |> array_unique(...) |> array_values(...),
         ];
         return $this;
     }
@@ -150,7 +150,7 @@ class QueryCriteria
         if ($fields === []) {
             throw new InvalidStateException('An UPDATE query needs at least one field.');
         }
-        $this->updateFields = array_values(array_unique($fields));
+        $this->updateFields = $fields |> array_unique(...) |> array_values(...);
         return $this;
     }
 

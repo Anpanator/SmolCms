@@ -254,7 +254,7 @@ readonly class TagQueryService extends EntityService
     {
         $normalized = TagName::normalize($query);
         if (str_starts_with($normalized, '-')) {
-            $normalized = trim(substr($normalized, 1));
+            $normalized = $normalized |> substr(?, 1) |> trim(...);
         }
         return $normalized;
     }
