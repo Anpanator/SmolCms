@@ -11,6 +11,7 @@ use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Exception\PersistenceException;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
+use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Tag\TagService;
@@ -38,6 +39,9 @@ class TagSuggestionServiceTest extends FunctionalTestCase
 
     #[Autowire]
     private UserService $userService;
+
+    #[Autowire]
+    private TagApprovalService $tagApprovalService;
 
     #[Autowire]
     private AuditLogQueryService $auditLogQueryService;
@@ -76,6 +80,7 @@ class TagSuggestionServiceTest extends FunctionalTestCase
         self::assertCount(1, $matchingQueueEntries);
         self::assertSame($tagName, $matchingQueueEntries[0]['tagName']);
         self::assertSame($image->getId(), $matchingQueueEntries[0]['imageId']);
+        self::assertTrue($matchingQueueEntries[0]['imageExists']);
         self::assertSame(
             ['id' => $user->getId(), 'displayName' => 'Suggestion Author'],
             $matchingQueueEntries[0]['suggestedBy'],
@@ -109,6 +114,52 @@ class TagSuggestionServiceTest extends FunctionalTestCase
         }
 
         self::assertNotContains($tagName, array_column($this->tagSuggestionService->getQueue(), 'tagName'));
+    }
+
+    public function testQueueAndModerationHandleSuggestionsWhoseImageIsMissing(): void
+    {
+        $user = $this->createUserFixture('suggestion-missing-image-' . bin2hex(random_bytes(4)), 'Missing Image Author');
+        $existingImage = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $user->getId(),
+            status: ImageStatus::PENDING_REVIEW,
+        );
+        $missingImage = ImageTestUtils::createImageEntity(
+            $this->imageEntityService,
+            userId: $user->getId(),
+            status: ImageStatus::PENDING_REVIEW,
+        );
+        $existingName = 'existing-image-' . bin2hex(random_bytes(4));
+        $missingName = 'missing-image-' . bin2hex(random_bytes(4));
+        $this->tagSuggestionService->createSuggestions($existingImage->getId(), $user->getId(), [$existingName]);
+        $this->tagSuggestionService->createSuggestions($missingImage->getId(), $user->getId(), [$missingName]);
+
+        // Simulate an orphaned row left by a legacy database or a foreign-key-disabled import.
+        $this->pdo->exec('PRAGMA foreign_keys = OFF');
+        try {
+            $this->imageEntityService->deleteById($missingImage->getId());
+        } finally {
+            $this->pdo->exec('PRAGMA foreign_keys = ON');
+        }
+
+        $queue = $this->tagSuggestionService->getQueue();
+        $entries = $queue
+            |> array_filter(?, static fn(array $entry): bool => in_array($entry['tagName'], [$existingName, $missingName], true))
+            |> array_values(...);
+        self::assertCount(2, $entries);
+        $entriesByName = array_column($entries, null, 'tagName');
+        self::assertTrue($entriesByName[$existingName]['imageExists']);
+        self::assertFalse($entriesByName[$missingName]['imageExists']);
+
+        $missingSuggestionId = $this->findSuggestionId($missingName);
+        self::assertFalse($this->tagSuggestionService->approve($missingSuggestionId));
+        self::assertNull($this->tagService->getUsageCount($missingName));
+        self::assertSame(0, $this->tagApprovalService->countForUser($user->getId()));
+        self::assertContains($missingName, array_column($this->tagSuggestionService->getQueue(), 'tagName'));
+
+        self::assertTrue($this->tagSuggestionService->reject($missingSuggestionId));
+        self::assertNotContains($missingName, array_column($this->tagSuggestionService->getQueue(), 'tagName'));
+        self::assertContains($existingName, array_column($this->tagSuggestionService->getQueue(), 'tagName'));
     }
 
     public function testCreateSuggestionsPropagatesNonUniqueDatabaseFailures(): void

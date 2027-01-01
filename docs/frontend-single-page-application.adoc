@@ -211,7 +211,10 @@ history replacement. The Tagme view offers the same Mod Actions section and
 `Delete` shortcut to moderators; deleting its current image loads the next
 random Tagme image or shows the empty-queue notice. The delete queue mirrors the
 moderation queue with Restore and permanent Delete actions; permanent deletion
-requires confirmation.
+requires confirmation. Tag suggestions whose image no longer exists remain
+reviewable: the viewer shows `image deleted/missing` instead of an image,
+approval is unavailable, and rejection remains available. An image that
+disappears after the queue loads uses the same missing-image state.
 
 The shared tag search sends comma-separated terms to `GET /api/images`; the
 backend supports the negation and meta-tag syntax documented in

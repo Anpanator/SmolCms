@@ -225,6 +225,7 @@ class TagSuggestionControllerTest extends FunctionalTestCase
             'id' => $firstSuggestion['id'],
             'tagName' => $firstName,
             'imageId' => $image->getId(),
+            'imageExists' => true,
             'suggestedBy' => ['id' => $fellowId, 'displayName' => 'Queue Fellow'],
             'created' => $firstSuggestion['created'],
         ], $matching[0]);
@@ -351,7 +352,7 @@ class TagSuggestionControllerTest extends FunctionalTestCase
         ));
     }
 
-    /** @return array{id: int, tagName: string, imageId: int, suggestedBy: array{id: int, displayName: string}, created: string}|null */
+    /** @return array{id: int, tagName: string, imageId: int, imageExists: bool, suggestedBy: array{id: int, displayName: string}, created: string}|null */
     private function findSuggestion(int $imageId, string $tagName): ?array
     {
         foreach ($this->tagSuggestionService->getQueue() as $suggestion) {

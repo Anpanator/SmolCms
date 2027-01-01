@@ -48,6 +48,41 @@ readonly class ImageEntityService extends EntityService
     }
 
     /**
+     * @param list<int> $imageIds
+     * @return array<int, ImageEntity> Keyed by image ID.
+     */
+    public function findByIds(array $imageIds): array
+    {
+        if ($imageIds === []) {
+            return [];
+        }
+
+        $result = [];
+        foreach ($imageIds |> array_unique(...) |> array_values(...) |> array_chunk(?, 500) as $chunk) {
+            $placeholders = [];
+            $parameters = [];
+            foreach ($chunk as $index => $imageId) {
+                $parameterName = 'image_id_' . $index;
+                $placeholders[] = ':' . $parameterName;
+                $parameters[$parameterName] = $imageId;
+            }
+
+            $criteria = new QueryCriteria();
+            $criteria->select(ImageEntity::class)
+                ->andWhereRaw('id IN (' . implode(', ', $placeholders) . ')')
+                ->withParameters($parameters);
+
+            foreach ($this->execute($criteria) ?? [] as $image) {
+                $imageId = $image->getId();
+                if ($imageId !== null) {
+                    $result[$imageId] = $image;
+                }
+            }
+        }
+        return $result;
+    }
+
+    /**
      * All image records that reference a content-addressed sample file,
      * ordered by id so callers resolve visibility deterministically.
      *

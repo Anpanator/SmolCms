@@ -100,7 +100,7 @@ readonly class TagSuggestionService extends EntityService
     /**
      * Oldest-first moderation queue.
      *
-     * @return list<array{id: int, tagName: string, imageId: int, suggestedBy: array{id: int, displayName: string}, created: string}>
+     * @return list<array{id: int, tagName: string, imageId: int, imageExists: bool, suggestedBy: array{id: int, displayName: string}, created: string}>
      */
     public function getQueue(): array
     {
@@ -111,10 +111,13 @@ readonly class TagSuggestionService extends EntityService
         $suggestions = $this->execute($criteria) ?? [];
 
         $userIds = [];
+        $imageIds = [];
         foreach ($suggestions as $suggestion) {
             $userIds[$suggestion->getUserId()] = $suggestion->getUserId();
+            $imageIds[$suggestion->getImageId()] = $suggestion->getImageId();
         }
         $users = $this->userService->findByIds(array_values($userIds));
+        $images = $this->imageEntityService->findByIds(array_values($imageIds));
 
         $queue = [];
         foreach ($suggestions as $suggestion) {
@@ -123,6 +126,7 @@ readonly class TagSuggestionService extends EntityService
                 'id' => (int)$suggestion->getId(),
                 'tagName' => $suggestion->getTagName(),
                 'imageId' => $suggestion->getImageId(),
+                'imageExists' => isset($images[$suggestion->getImageId()]),
                 'suggestedBy' => [
                     'id' => $suggestion->getUserId(),
                     'displayName' => $user?->getDisplayName() ?? '',
@@ -133,12 +137,15 @@ readonly class TagSuggestionService extends EntityService
         return $queue;
     }
 
-    /** Approves a suggestion atomically; false means the suggestion id is unknown. */
+    /** Approves a suggestion atomically; false means the suggestion cannot be approved. */
     public function approve(int $suggestionId, ?int $actorId = null): bool
     {
         return $this->withinTransaction(function () use ($suggestionId, $actorId): bool {
             $suggestion = $this->findSuggestionById($suggestionId);
-            if ($suggestion === null || TagName::isReserved($suggestion->getTagName())) {
+            if ($suggestion === null
+                || TagName::isReserved($suggestion->getTagName())
+                || $this->imageEntityService->findOneById($suggestion->getImageId()) === null
+            ) {
                 return false;
             }
 

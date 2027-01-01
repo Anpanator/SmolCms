@@ -15,6 +15,7 @@ const QUEUE_URL = RoutePath.API_TAG_SUGGESTION_QUEUE;
 const IMAGE_DETAIL_URL = RoutePath.API_IMAGE_DETAIL;
 const APPROVE_URL = RoutePath.API_TAG_SUGGESTION_APPROVE;
 const REJECT_URL = RoutePath.API_TAG_SUGGESTION_REJECT;
+const MISSING_IMAGE_MESSAGE = 'image deleted/missing';
 
 export function createTagQueueView({session, query, signal = null, onCleanup = () => {}}) {
     if (!hasAccessLevel(session.getUser(), AccessLevel.MOD)) {
@@ -57,6 +58,8 @@ export function createTagQueueView({session, query, signal = null, onCleanup = (
         attributes: {type: 'button', 'data-action': 'reject', disabled: 'disabled'},
         children: 'Reject',
     });
+    let activeImageMissing = false;
+    let actionsPending = false;
 
     const page = el('section', {
         className: 'review-page',
@@ -125,6 +128,7 @@ export function createTagQueueView({session, query, signal = null, onCleanup = (
         const suggestedBy = suggestion.suggestedBy?.displayName ?? 'Unknown user';
         const created = suggestion.created ?? '';
         const imageId = suggestion.imageId ?? '—';
+        const imageStatus = suggestion.imageExists === false ? ` — ${MISSING_IMAGE_MESSAGE}` : '';
         const selectButton = el('button', {
             className: 'review-select tag-queue-select',
             attributes: {
@@ -144,7 +148,7 @@ export function createTagQueueView({session, query, signal = null, onCleanup = (
                     children: ['Suggested by ', createSuggestedByName(suggestion.suggestedBy)],
                 }),
                 el('span', {className: 'tag-queue-created', children: `Created ${created}`}),
-                el('span', {className: 'tag-queue-image-id', children: `Image #${imageId}`}),
+                el('span', {className: 'tag-queue-image-id', children: `Image #${imageId}${imageStatus}`}),
             ],
         });
         suggestionInfo.addEventListener('click', (event) => {
@@ -163,7 +167,8 @@ export function createTagQueueView({session, query, signal = null, onCleanup = (
     }
 
     function setActionButtonsDisabled(disabled) {
-        approveButton.disabled = disabled;
+        actionsPending = disabled;
+        approveButton.disabled = disabled || activeImageMissing;
         rejectButton.disabled = disabled;
     }
 
@@ -172,13 +177,17 @@ export function createTagQueueView({session, query, signal = null, onCleanup = (
             const data = await get(QUEUE_URL, {signal: requestSignal ?? signal});
             return Array.isArray(data?.suggestions) ? data.suggestions : [];
         },
-        fetchDetails: async (_suggestion, imageId, {signal: requestSignal} = {}) => {
+        fetchDetails: async (suggestion, imageId, {signal: requestSignal} = {}) => {
+            if (suggestion.imageExists === false) {
+                return null;
+            }
             const data = await get(`${IMAGE_DETAIL_URL}?id=${imageId}`, {signal: requestSignal ?? signal});
             return data?.image ?? null;
         },
         submitAction: (action, suggestion) => postJson(
             `${action === 'approve' ? APPROVE_URL : REJECT_URL}?id=${suggestion.id}`,
         ),
+        confirmAction: async (action) => action !== 'approve' || !activeImageMissing,
         getImageId: (suggestion) => suggestion?.imageId,
         renderQueue({items, selected, selectById}) {
             queueList.replaceChildren(...items.map((suggestion) => buildQueueItem(suggestion, selected, selectById)));
@@ -192,6 +201,7 @@ export function createTagQueueView({session, query, signal = null, onCleanup = (
             imageViewer.showStatus('The tag suggestion queue could not be loaded.');
         },
         onEmpty() {
+            activeImageMissing = false;
             currentTagName.textContent = '';
             currentSuggestedBy.textContent = '';
             queueList.replaceChildren(el('li', {
@@ -201,6 +211,7 @@ export function createTagQueueView({session, query, signal = null, onCleanup = (
             imageViewer.clear('No tag suggestions are waiting for moderation.');
         },
         onSelect(suggestion) {
+            activeImageMissing = suggestion.imageExists === false;
             currentTagName.textContent = suggestion.tagName ?? 'Unknown tag';
             currentSuggestedBy.replaceChildren(
                 'Suggested by ',
@@ -212,15 +223,28 @@ export function createTagQueueView({session, query, signal = null, onCleanup = (
             }
         },
         onDetailsLoading(suggestion) {
-            imageViewer.update({id: suggestion.imageId}, {status: 'Loading full-size image…'});
+            activeImageMissing = suggestion.imageExists === false;
+            imageViewer.update(
+                {id: suggestion.imageId},
+                {status: activeImageMissing ? MISSING_IMAGE_MESSAGE : 'Loading full-size image…'},
+            );
         },
         onDetailsLoaded(suggestion, details) {
+            activeImageMissing = false;
             imageViewer.update({...details, id: details.id ?? suggestion.imageId});
         },
         onDetailsUnavailable(suggestion) {
-            imageViewer.update({id: suggestion.imageId}, {status: 'Full-size image details are unavailable.'});
+            activeImageMissing = true;
+            imageViewer.update({id: suggestion.imageId}, {status: MISSING_IMAGE_MESSAGE});
+            setActionButtonsDisabled(actionsPending);
         },
-        onDetailsError(error) {
+        onDetailsError(error, suggestion) {
+            if (error?.status === 404) {
+                activeImageMissing = true;
+                imageViewer.update({id: suggestion.imageId}, {status: MISSING_IMAGE_MESSAGE});
+                setActionButtonsDisabled(actionsPending);
+                return;
+            }
             imageViewer.showStatus('Full-size image could not be loaded.');
             showMessage(status, messageForStatus(error?.status ?? 0));
         },

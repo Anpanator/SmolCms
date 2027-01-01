@@ -186,6 +186,65 @@ export async function testSelectingSuggestionFetchesImageDetailAndUpdatesViewer(
     }
 }
 
+export async function testMissingImageSuggestionShowsMessageAndCanBeRejected() {
+    const missingSuggestion = {...QUEUE.suggestions[0], imageExists: false};
+    const {view, fetchMock, restore} = await createViewWith(500, (url) => {
+        if (url === QUEUE_URL) {
+            return {status: 200, body: {suggestions: [missingSuggestion]}};
+        }
+        if (url === '/api/tag-suggestions/reject?id=21') {
+            return {status: 204, body: null};
+        }
+        return undefined;
+    });
+    try {
+        assertEqual(view.querySelector('.image-processing')?.textContent, 'image deleted/missing');
+        assertTrue(view.querySelector('.review-image') === null);
+        assertTrue(view.querySelector('.tag-queue-image-id')?.textContent.includes('image deleted/missing'));
+        assertTrue(view.querySelector('.review-actions [data-action="approve"]').disabled);
+        assertTrue(!view.querySelector('.review-actions [data-action="reject"]').disabled);
+        assertEqual(fetchMock.calls.filter((call) => call.url === '/api/image/detail?id=7').length, 0);
+        assertTrue(pressKey(view, 'Enter').defaultPrevented);
+        await settle();
+        assertTrue(!fetchMock.calls.some((call) => call.url === '/api/tag-suggestions/approve?id=21'));
+
+        view.querySelector('.review-actions [data-action="reject"]').click();
+        await settle();
+        assertTrue(fetchMock.calls.some((call) => call.url === '/api/tag-suggestions/reject?id=21'));
+        assertTrue(view.querySelector('.tag-queue-empty') !== null);
+    } finally {
+        restore();
+    }
+}
+
+export async function testMissingImageDetailResponseShowsMessageAndRestoresActionsForNextImage() {
+    const missingDetailSuggestion = {...QUEUE.suggestions[0], imageId: 999};
+    const {view, restore} = await createViewWith(500, (url) => {
+        if (url === QUEUE_URL) {
+            return {status: 200, body: {suggestions: [missingDetailSuggestion, QUEUE.suggestions[1]]}};
+        }
+        if (url === '/api/image/detail?id=999') {
+            return {status: 404, body: null};
+        }
+        return undefined;
+    });
+    try {
+        assertEqual(view.querySelector('.image-processing')?.textContent, 'image deleted/missing');
+        assertTrue(view.querySelector('.review-image') === null);
+        assertTrue(view.querySelector('.review-actions [data-action="approve"]').disabled);
+        assertTrue(!view.querySelector('.review-actions [data-action="reject"]').disabled);
+        assertTrue(view.querySelector('.form-message').hidden);
+
+        view.querySelector('.tag-queue-select[data-suggestion-id="22"]').click();
+        await settle();
+        assertEqual(view.querySelector('.review-image')?.getAttribute('src'), DETAILS[3].downloadSrc);
+        assertTrue(view.querySelector('.image-processing') === null);
+        assertTrue(!view.querySelector('.review-actions [data-action="approve"]').disabled);
+    } finally {
+        restore();
+    }
+}
+
 export async function testTagQueueReusesImageDetailsWhileSuggestionsShareAnImage() {
     let detailCalls = 0;
     const sharedImageSuggestions = {
