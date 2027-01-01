@@ -252,6 +252,145 @@ class ServiceBuilderUnitTest extends SimpleTestCase
         $this->serviceBuilder->getService($serviceId);
     }
 
+    public function testGetService_autowiresUnconfiguredClassTypedParameter()
+    {
+        $serviceId = 'serviceWithAutowiredDependency';
+        $service = new Service(identifier: $serviceId, class: TestClass::class);
+        $this->serviceConfiguration
+            ->method('getServiceByIdentifier')
+            ->willReturnMap([[$serviceId, $service]])
+            ->seal();
+
+        $result = $this->serviceBuilder->getService($serviceId);
+
+        self::assertInstanceOf(TestClass::class, $result);
+        self::assertInstanceOf(AnotherTestClass::class, $result->anotherTestClass);
+    }
+
+    public function testGetService_keepsDefaultForUnconfiguredClassTypedParameter()
+    {
+        $serviceId = 'serviceWithDefaultDependency';
+        $service = new Service(identifier: $serviceId, class: TestClassWithDefaultDependency::class);
+        $this->serviceConfiguration
+            ->expects(self::once())
+            ->method('getServiceByIdentifier')
+            ->with($serviceId)
+            ->willReturn($service)
+            ->seal();
+
+        $result = $this->serviceBuilder->getService($serviceId);
+
+        self::assertInstanceOf(TestClassWithDefaultDependency::class, $result);
+        self::assertNull($result->dependency);
+    }
+
+    public function testGetService_normalizesVariadicNamedArrayParameter()
+    {
+        $serviceId = 'variadicNamedArray';
+        $service = new Service(
+            identifier: $serviceId,
+            class: TestClassWithVariadicDependencies::class,
+            parameters: ['prefix' => 'prefix', 'values' => ['a', 'b']],
+        );
+        $this->serviceConfiguration
+            ->expects(self::once())
+            ->method('getServiceByIdentifier')
+            ->with($serviceId)
+            ->willReturn($service)
+            ->seal();
+
+        $result = $this->serviceBuilder->getService($serviceId);
+
+        self::assertInstanceOf(TestClassWithVariadicDependencies::class, $result);
+        self::assertSame('prefix', $result->prefix);
+        self::assertSame(['a', 'b'], $result->values);
+    }
+
+    public function testGetService_normalizesVariadicNamedScalarParameter()
+    {
+        $serviceId = 'variadicNamedScalar';
+        $service = new Service(
+            identifier: $serviceId,
+            class: TestClassWithVariadicDependencies::class,
+            parameters: ['prefix' => 'prefix', 'values' => 'only'],
+        );
+        $this->serviceConfiguration
+            ->expects(self::once())
+            ->method('getServiceByIdentifier')
+            ->with($serviceId)
+            ->willReturn($service)
+            ->seal();
+
+        $result = $this->serviceBuilder->getService($serviceId);
+
+        self::assertInstanceOf(TestClassWithVariadicDependencies::class, $result);
+        self::assertSame(['only'], $result->values);
+    }
+
+    public function testGetService_collectsVariadicPositionalParameters()
+    {
+        $serviceId = 'variadicPositional';
+        $service = new Service(
+            identifier: $serviceId,
+            class: TestClassWithVariadicDependencies::class,
+            parameters: [0 => 'prefix', 1 => 'a', 2 => 'b'],
+        );
+        $this->serviceConfiguration
+            ->expects(self::once())
+            ->method('getServiceByIdentifier')
+            ->with($serviceId)
+            ->willReturn($service)
+            ->seal();
+
+        $result = $this->serviceBuilder->getService($serviceId);
+
+        self::assertInstanceOf(TestClassWithVariadicDependencies::class, $result);
+        self::assertSame('prefix', $result->prefix);
+        self::assertSame(['a', 'b'], $result->values);
+    }
+
+    public function testGetService_throwsWhenVariadicParameterIsConfiguredTwice()
+    {
+        $serviceId = 'variadicDuplicate';
+        $service = new Service(
+            identifier: $serviceId,
+            class: TestClassWithVariadicDependencies::class,
+            parameters: [0 => 'prefix', 1 => 'a', 'values' => ['b']],
+        );
+        $this->serviceConfiguration
+            ->expects(self::once())
+            ->method('getServiceByIdentifier')
+            ->with($serviceId)
+            ->willReturn($service)
+            ->seal();
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage("Parameter 'values' is configured twice");
+        $this->serviceBuilder->getService($serviceId);
+    }
+
+    public function testGetService_throwsWhenVariadicParameterIsConfiguredByNameAndPosition()
+    {
+        $serviceId = 'variadicNamedAndPositional';
+        $service = new Service(
+            identifier: $serviceId,
+            class: TestClassWithVariadicDependencies::class,
+            parameters: [0 => 'prefix', 2 => 'b', 'values' => ['a']],
+        );
+        $this->serviceConfiguration
+            ->expects(self::once())
+            ->method('getServiceByIdentifier')
+            ->with($serviceId)
+            ->willReturn($service)
+            ->seal();
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage(
+            "Variadic parameter 'values' is configured both by name and position"
+        );
+        $this->serviceBuilder->getService($serviceId);
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -262,13 +401,33 @@ class ServiceBuilderUnitTest extends SimpleTestCase
 
 final class TestClass
 {
-    public function __construct(private AnotherTestClass $anotherTestClass)
+    public function __construct(public readonly AnotherTestClass $anotherTestClass)
     {
     }
 }
 
 final class AnotherTestClass
 {
+}
+
+final class TestClassWithDefaultDependency
+{
+    public function __construct(public readonly ?AnotherTestClass $dependency = null)
+    {
+    }
+}
+
+final class TestClassWithVariadicDependencies
+{
+    /** @var list<string> */
+    public array $values;
+
+    public function __construct(
+        public readonly string $prefix,
+        string ...$values,
+    ) {
+        $this->values = $values;
+    }
 }
 
 final class TestClassWithScalarDependencies
