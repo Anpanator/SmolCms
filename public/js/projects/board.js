@@ -246,12 +246,34 @@ export function createProjectBoard({
     let renderGeneration = 0;
     let suppressClickUntil = 0;
     const idleCallbacks = new Set();
-    // A rebuilt board keeps the columns' horizontal position unless the page
-    // explicitly resets it for a new project or search.
+    // A rebuilt board keeps the columns' horizontal and per-column vertical
+    // positions unless the page explicitly resets them for a new project or
+    // search.
     let pendingScrollLeft = null;
+    let pendingColumnScrollTops = null;
     let pendingFocus = null;
     let pendingFocusCaptured = false;
     let currentActiveTaskId = normalizeActiveTaskId(activeTaskId);
+
+    function columnScrollKey(state, index) {
+        const id = state?.id;
+        return id === undefined || id === null || id === ''
+            ? `index:${index}`
+            : `id:${String(id)}`;
+    }
+
+    function captureColumnScrollTops() {
+        const scrollTops = new Map();
+        renderedColumns.forEach((rendered, index) => {
+            if (columnsElement.contains(rendered.element)) {
+                scrollTops.set(
+                    columnScrollKey(rendered.column.state, index),
+                    rendered.tasksElement.scrollTop,
+                );
+            }
+        });
+        return scrollTops;
+    }
 
     function captureBoardFocus() {
         const active = document.activeElement;
@@ -279,8 +301,14 @@ export function createProjectBoard({
         };
     }
 
-    function restoreBoardViewState(state, scrollLeft) {
+    function restoreBoardViewState(state, scrollLeft, columnScrollTops) {
         columnsElement.scrollLeft = scrollLeft;
+        renderedColumns.forEach((rendered, index) => {
+            const key = columnScrollKey(rendered.column.state, index);
+            if (columnScrollTops.has(key)) {
+                rendered.tasksElement.scrollTop = columnScrollTops.get(key);
+            }
+        });
         if (state.focus !== null) {
             const collection = state.focus.taskId !== null
                 ? columnsElement.querySelectorAll('.project-board-card')
@@ -444,6 +472,9 @@ export function createProjectBoard({
         if (pendingScrollLeft === null) {
             pendingScrollLeft = columnsElement.scrollLeft;
         }
+        if (pendingColumnScrollTops === null) {
+            pendingColumnScrollTops = captureColumnScrollTops();
+        }
         if (!pendingFocusCaptured) {
             pendingFocus = captureBoardFocus();
             pendingFocusCaptured = true;
@@ -454,7 +485,11 @@ export function createProjectBoard({
 
     function resetScroll() {
         pendingScrollLeft = 0;
+        pendingColumnScrollTops = new Map();
         columnsElement.scrollLeft = 0;
+        for (const rendered of renderedColumns) {
+            rendered.tasksElement.scrollTop = 0;
+        }
     }
 
     function setMessage(text, kind = 'error') {
@@ -490,6 +525,11 @@ export function createProjectBoard({
             ? columnsElement.scrollLeft
             : pendingScrollLeft ?? columnsElement.scrollLeft;
         pendingScrollLeft = null;
+        const applyTimeColumnScrollTops = captureColumnScrollTops();
+        const columnScrollTops = contentRefresh && applyTimeColumnScrollTops.size > 0
+            ? applyTimeColumnScrollTops
+            : pendingColumnScrollTops ?? applyTimeColumnScrollTops;
+        pendingColumnScrollTops = null;
         const active = document.activeElement;
         const focus = !contentRefresh && pendingFocusCaptured
             && (active === null || active === document.body || active === document.documentElement)
@@ -505,7 +545,7 @@ export function createProjectBoard({
         columnsElement.replaceChildren();
         if (data.columns.length === 0) {
             columnsElement.append(el('p', {className: 'project-board-status', children: 'No board columns.'}));
-            restoreBoardViewState(viewState, scrollLeft);
+            restoreBoardViewState(viewState, scrollLeft, columnScrollTops);
             return;
         }
 
@@ -517,7 +557,7 @@ export function createProjectBoard({
                 rendered.showMore.addEventListener('click', () => void loadMore(rendered));
             }
         }
-        restoreBoardViewState(viewState, scrollLeft);
+        restoreBoardViewState(viewState, scrollLeft, columnScrollTops);
     }
 
     function findRenderedColumn(stateId) {

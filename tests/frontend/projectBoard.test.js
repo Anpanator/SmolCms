@@ -685,6 +685,106 @@ export async function testAutoRefreshRestoresScrollAndTheActiveCardWithoutReopen
     }
 }
 
+export async function testBoardRefreshesPreservePerColumnVerticalScroll() {
+    clearAutoRefreshStorage();
+    const intervals = manualIntervals();
+    const columnStyle = document.createElement('style');
+    columnStyle.textContent = '#test-fixture .project-board-column { max-height: 12rem; }';
+    document.head.append(columnStyle);
+    let boardTitle = 'Refine the board';
+    const {view, restore} = await mountBoard((url, options = {}) => {
+        const path = new URL(url, 'http://localhost').pathname;
+        if (path === '/api/projects') {
+            return projectListResponse();
+        }
+        if (path === '/api/projects/1/board') {
+            const body = boardResponse({doneHasMore: false, rejectedHasMore: false});
+            body.columns[0].tasks[0].title = boardTitle;
+            return {status: 200, body};
+        }
+        if (path === '/api/projects/1/tasks/102/state' && options.method === 'POST') {
+            return {status: 200, body: {}};
+        }
+        return {status: 204};
+    }, {project: '1'}, {
+        setIntervalFn: intervals.setIntervalFn,
+        clearIntervalFn: intervals.clearIntervalFn,
+    });
+    try {
+        const doneTaskList = view.querySelector(
+            '.project-board-column[data-state-id="15"] .project-board-column-tasks',
+        );
+        const rejectedTaskList = view.querySelector(
+            '.project-board-column[data-state-id="16"] .project-board-column-tasks',
+        );
+        const doneMax = doneTaskList.scrollHeight - doneTaskList.clientHeight;
+        const rejectedMax = rejectedTaskList.scrollHeight - rejectedTaskList.clientHeight;
+        assertTrue(doneMax > 48 && rejectedMax > 24,
+            'the test columns should overflow vertically enough to scroll');
+        doneTaskList.scrollTop = 48;
+        rejectedTaskList.scrollTop = 24;
+        assertEqual(doneTaskList.scrollTop, 48);
+        assertEqual(rejectedTaskList.scrollTop, 24);
+
+        toggleAutoRefresh(view, true);
+        boardTitle = 'Refined elsewhere';
+        intervals.tick();
+        await settle();
+
+        const refreshedDone = view.querySelector(
+            '.project-board-column[data-state-id="15"] .project-board-column-tasks',
+        );
+        const refreshedRejected = view.querySelector(
+            '.project-board-column[data-state-id="16"] .project-board-column-tasks',
+        );
+        assertTrue(refreshedDone !== doneTaskList, 'auto-refresh should rebuild the Done column');
+        assertEqual(refreshedDone.scrollTop, 48,
+            'auto-refresh should restore the Done column vertical scroll');
+        assertEqual(refreshedRejected.scrollTop, 24,
+            'auto-refresh should restore the Rejected column vertical scroll');
+        assertEqual(
+            view.querySelector('.project-board-card[data-task-id="101"] .project-board-card-title').textContent,
+            'Refined elsewhere',
+            'auto-refresh should still apply refreshed board content',
+        );
+
+        dragCardToColumn(
+            view.querySelector('.project-board-card[data-task-id="102"]'),
+            view.querySelector('.project-board-column[data-state-id="15"]'),
+        );
+        await settle();
+        const reloadedDone = view.querySelector(
+            '.project-board-column[data-state-id="15"] .project-board-column-tasks',
+        );
+        const reloadedRejected = view.querySelector(
+            '.project-board-column[data-state-id="16"] .project-board-column-tasks',
+        );
+        assertTrue(reloadedDone !== refreshedDone, 'a manual board reload should rebuild the Done column');
+        assertEqual(reloadedDone.scrollTop, 48,
+            'a manual board reload should restore the Done column vertical scroll');
+        assertEqual(reloadedRejected.scrollTop, 24,
+            'a manual board reload should restore the Rejected column vertical scroll');
+
+        const search = view.querySelector('.projects-sidebar-search-input');
+        search.value = 'ALP';
+        await submitForm(view.querySelector('.projects-sidebar-search'));
+        assertEqual(
+            view.querySelector('.project-board-column[data-state-id="15"] .project-board-column-tasks').scrollTop,
+            0,
+            'changing the search should reset per-column vertical scroll',
+        );
+        assertEqual(
+            view.querySelector('.project-board-column[data-state-id="16"] .project-board-column-tasks').scrollTop,
+            0,
+            'changing the search should reset every column vertical scroll',
+        );
+    } finally {
+        restore();
+        columnStyle.remove();
+        clearAutoRefreshStorage();
+    }
+}
+
 export async function testAutoRefreshPersistsAcrossUpgradeRequiredReload() {
     clearAutoRefreshStorage();
     const intervals = manualIntervals();
