@@ -130,52 +130,18 @@ readonly class TaskService extends EntityService
         ): int {
             foreach ($projectIds as $projectId) {
                 $initialState = $this->resolveState($projectId, $initialStates[$projectId] ?? null);
-                $wipState = $this->projectStateEntityService->findOneByKind(
-                    $projectId,
-                    ProjectStateKind::WIP,
-                );
-                if ($wipState === null) {
-                    throw new InvalidStateException('Project has no WIP state.');
-                }
-                if ($initialState->getPosition() >= $wipState->getPosition()) {
-                    $states = $this->loadStatesForProjects([$projectId])[$projectId] ?? [];
-                    $this->assertDependenciesDoneInProject($projectId, $dependencyIds, $states);
-                }
+                $this->assertInitialStateDependenciesDone($projectId, $initialState, $dependencyIds);
             }
 
-            $now = new DateTime();
-            $task = new TaskEntity(
-                id: null,
-                title: $title,
-                description: $description,
-                priority: $priority,
-                created: $now,
-                updated: $now,
-                revision: 1,
+            return $this->insertTaskWithRelations(
+                $title,
+                $description,
+                $priority,
+                $projectIds,
+                $dependencyIds,
+                $initialStates,
+                $fieldValues,
             );
-            $this->taskEntityService->saveAsNew($task);
-            $taskId = $this->requireTaskId($task);
-
-            foreach ($projectIds as $projectId) {
-                $this->createMembership(
-                    $projectId,
-                    $taskId,
-                    $initialStates[$projectId] ?? null,
-                );
-            }
-            foreach ($dependencyIds as $dependencyId) {
-                $this->taskDependencyEntityService->saveAsNew(new TaskDependencyEntity(
-                    id: null,
-                    taskId: $taskId,
-                    dependsOnTaskId: $dependencyId,
-                    created: $now,
-                ));
-            }
-            if ($fieldValues !== []) {
-                $this->applyFieldValues($taskId, $this->fieldsForProjects($projectIds), $fieldValues);
-            }
-
-            return $taskId;
         });
 
         return $this->buildTaskDetailForActor($actorId, $taskId)
@@ -287,33 +253,16 @@ readonly class TaskService extends EntityService
                 );
             }
 
-            $changed = false;
-            if ($title !== null) {
-                $task->setTitle($this->normalizeTitle($title));
-                $changed = true;
-            }
-            if ($description !== null) {
-                $this->validateDescription($description);
-                $task->setDescription($description);
-                $changed = true;
-            }
-            if ($priority !== null) {
-                $this->validatePriority($priority);
-                $task->setPriority($priority);
-                $changed = true;
-            }
-            if ($fieldValues !== null && $fieldValues !== []) {
-                $projectIds = array_map(
-                    static fn(ProjectTaskEntity $membership): int => $membership->getProjectId(),
-                    $memberships,
-                );
-                $this->applyFieldValues($taskId, $this->fieldsForProjects($projectIds), $fieldValues);
-                $changed = true;
-            }
-            if ($changed) {
-                $task->setRevision($task->getRevision() + 1);
-                $task->setUpdated(new DateTime());
-                $this->taskEntityService->update($task);
+            if ($this->applyContentUpdate(
+                $task,
+                $taskId,
+                $title,
+                $description,
+                $priority,
+                $fieldValues,
+                $memberships,
+            )) {
+                $this->commitTaskUpdate($task);
             }
 
             return $this->buildTaskDetail($task, $visibleProjects);
@@ -489,10 +438,7 @@ readonly class TaskService extends EntityService
             if ($currentState === null) {
                 throw new InvalidStateException('Task membership references a missing state.');
             }
-            $wipState = $this->projectStateEntityService->findOneByKind($projectId, ProjectStateKind::WIP);
-            if ($wipState === null) {
-                throw new InvalidStateException('Project has no WIP state.');
-            }
+            $wipState = $this->requireWipState($projectId);
 
             $this->assertDependenciesDoneForTransitionWithStates(
                 $projectId,
@@ -522,10 +468,7 @@ readonly class TaskService extends EntityService
         ProjectStateEntity $targetState,
     ): void {
         $states = $this->loadStatesForProjects([$projectId])[$projectId] ?? [];
-        $wipState = $this->projectStateEntityService->findOneByKind($projectId, ProjectStateKind::WIP);
-        if ($wipState === null) {
-            throw new InvalidStateException('Project has no WIP state.');
-        }
+        $wipState = $this->requireWipState($projectId);
         $this->assertDependenciesDoneForTransitionWithStates(
             $projectId,
             $taskId,
@@ -758,6 +701,55 @@ readonly class TaskService extends EntityService
         return $task;
     }
 
+    /**
+     * Inserts the task row, initial memberships, dependency links, and field
+     * values inside the creation transaction.
+     *
+     * @param list<int> $projectIds
+     * @param list<int> $dependencyIds
+     * @param array<int, int|null> $initialStates
+     * @param array<int|string, mixed> $fieldValues
+     */
+    private function insertTaskWithRelations(
+        string $title,
+        string $description,
+        int    $priority,
+        array  $projectIds,
+        array  $dependencyIds,
+        array  $initialStates,
+        array  $fieldValues,
+    ): int {
+        $now = new DateTime();
+        $task = new TaskEntity(
+            id: null,
+            title: $title,
+            description: $description,
+            priority: $priority,
+            created: $now,
+            updated: $now,
+            revision: 1,
+        );
+        $this->taskEntityService->saveAsNew($task);
+        $taskId = $this->requireTaskId($task);
+
+        foreach ($projectIds as $projectId) {
+            $this->createMembership($projectId, $taskId, $initialStates[$projectId] ?? null);
+        }
+        foreach ($dependencyIds as $dependencyId) {
+            $this->taskDependencyEntityService->saveAsNew(new TaskDependencyEntity(
+                id: null,
+                taskId: $taskId,
+                dependsOnTaskId: $dependencyId,
+                created: $now,
+            ));
+        }
+        if ($fieldValues !== []) {
+            $this->applyFieldValues($taskId, $this->fieldsForProjects($projectIds), $fieldValues);
+        }
+
+        return $taskId;
+    }
+
     private function createMembership(int $projectId, int $taskId, ?int $stateId): void
     {
         $project = $this->projectEntityService->findOneById($projectId)
@@ -838,6 +830,64 @@ readonly class TaskService extends EntityService
             }
         }
         return $fields;
+    }
+
+    /**
+     * Applies PATCH-managed content fields and returns whether a write was
+     * requested.
+     *
+     * @param list<ProjectTaskEntity> $memberships Visible memberships.
+     * @param array<int|string, mixed>|null $fieldValues
+     */
+    private function applyContentUpdate(
+        TaskEntity $task,
+        int        $taskId,
+        ?string    $title,
+        ?string    $description,
+        ?int       $priority,
+        ?array     $fieldValues,
+        array      $memberships,
+    ): bool {
+        $changed = false;
+        if ($title !== null) {
+            $task->setTitle($this->normalizeTitle($title));
+            $changed = true;
+        }
+        if ($description !== null) {
+            $this->validateDescription($description);
+            $task->setDescription($description);
+            $changed = true;
+        }
+        if ($priority !== null) {
+            $this->validatePriority($priority);
+            $task->setPriority($priority);
+            $changed = true;
+        }
+        if ($fieldValues !== null && $fieldValues !== []) {
+            $this->applyVisibleFieldValues($taskId, $memberships, $fieldValues);
+            $changed = true;
+        }
+        return $changed;
+    }
+
+    private function commitTaskUpdate(TaskEntity $task): void
+    {
+        $task->setRevision($task->getRevision() + 1);
+        $task->setUpdated(new DateTime());
+        $this->taskEntityService->update($task);
+    }
+
+    /**
+     * @param list<ProjectTaskEntity> $memberships
+     * @param array<int|string, mixed> $fieldValues
+     */
+    private function applyVisibleFieldValues(int $taskId, array $memberships, array $fieldValues): void
+    {
+        $projectIds = array_map(
+            static fn(ProjectTaskEntity $membership): int => $membership->getProjectId(),
+            $memberships,
+        );
+        $this->applyFieldValues($taskId, $this->fieldsForProjects($projectIds), $fieldValues);
     }
 
     /**
@@ -930,10 +980,7 @@ readonly class TaskService extends EntityService
                 |> array_values(...);
         }
         unset($project);
-        $dependencyIds = array_map(
-            static fn(TaskDependencyEntity $dependency): int => $dependency->getDependsOnTaskId(),
-            $this->taskDependencyEntityService->findForTask($taskId),
-        );
+        $dependencyIds = $this->dependencyIdsForTask($taskId);
         $summary['dependencies'] = $this->buildRelatedTasks($dependencyIds, $visibleProjects);
         $summary['hiddenDependencyCount'] = $this->countHiddenRelatedTasks($dependencyIds, $visibleProjects);
         $summary['dependents'] = $this->buildDependents($taskId, $visibleProjects);
@@ -1024,10 +1071,7 @@ readonly class TaskService extends EntityService
     private function buildDependents(int $taskId, array $visibleProjects): array
     {
         return $this->buildRelatedTasks(
-            array_map(
-                static fn(TaskDependencyEntity $dependency): int => $dependency->getTaskId(),
-                $this->taskDependencyEntityService->findDependentsOf($taskId),
-            ),
+            self::dependentTaskIds($this->taskDependencyEntityService->findDependentsOf($taskId)),
             $visibleProjects,
         );
     }
@@ -1227,14 +1271,78 @@ readonly class TaskService extends EntityService
         array             $states,
         ProjectStateEntity $wipState,
     ): void {
-        if ($targetState->getPosition() < $wipState->getPosition()) {
+        if (!$this->requiresDoneDependencies($targetState, $wipState)) {
             return;
         }
-        $dependencyIds = array_map(
-            static fn(TaskDependencyEntity $dependency): int => $dependency->getDependsOnTaskId(),
+        $this->assertDependenciesDoneInProject(
+            $projectId,
+            $this->dependencyIdsForTask($taskId),
+            $states,
+        );
+    }
+
+    private function requireWipState(int $projectId): ProjectStateEntity
+    {
+        return $this->projectStateEntityService->findOneByKind($projectId, ProjectStateKind::WIP)
+            ?? throw new InvalidStateException('Project has no WIP state.');
+    }
+
+    private function requiresDoneDependencies(
+        ProjectStateEntity $targetState,
+        ProjectStateEntity $wipState,
+    ): bool {
+        return $targetState->getPosition() >= $wipState->getPosition();
+    }
+
+    /**
+     * @param list<int> $dependencyIds
+     */
+    private function assertInitialStateDependenciesDone(
+        int                $projectId,
+        ProjectStateEntity $initialState,
+        array              $dependencyIds,
+    ): void {
+        $wipState = $this->requireWipState($projectId);
+        if (!$this->requiresDoneDependencies($initialState, $wipState)) {
+            return;
+        }
+        $this->assertDependenciesDoneInProject(
+            $projectId,
+            $dependencyIds,
+            $this->loadStatesForProjects([$projectId])[$projectId] ?? [],
+        );
+    }
+
+    /** @return list<int> */
+    private function dependencyIdsForTask(int $taskId): array
+    {
+        return self::dependencyTargetIds(
             $this->taskDependencyEntityService->findForTask($taskId),
         );
-        $this->assertDependenciesDoneInProject($projectId, $dependencyIds, $states);
+    }
+
+    /**
+     * @param list<TaskDependencyEntity> $dependencies
+     * @return list<int>
+     */
+    private static function dependencyTargetIds(array $dependencies): array
+    {
+        return array_map(
+            static fn(TaskDependencyEntity $dependency): int => $dependency->getDependsOnTaskId(),
+            $dependencies,
+        );
+    }
+
+    /**
+     * @param list<TaskDependencyEntity> $dependencies
+     * @return list<int>
+     */
+    private static function dependentTaskIds(array $dependencies): array
+    {
+        return array_map(
+            static fn(TaskDependencyEntity $dependency): int => $dependency->getTaskId(),
+            $dependencies,
+        );
     }
 
     /**
@@ -1277,8 +1385,8 @@ readonly class TaskService extends EntityService
                 continue;
             }
             $visited[$current] = true;
-            foreach ($this->taskDependencyEntityService->findForTask($current) as $dependency) {
-                $stack[] = $dependency->getDependsOnTaskId();
+            foreach ($this->dependencyIdsForTask($current) as $dependencyId) {
+                $stack[] = $dependencyId;
             }
         }
         return false;

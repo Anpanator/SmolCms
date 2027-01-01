@@ -7,10 +7,12 @@ namespace SmolCms\Test\Service\Project;
 use DateTime;
 use SmolCms\Data\Constant\ProjectFieldType;
 use SmolCms\Exception\BadRequestException;
+use SmolCms\Exception\InvalidStateException;
 use SmolCms\Exception\ProjectTaskConflictException;
 use SmolCms\Exception\ProjectTaskNotFoundException;
 use SmolCms\Exception\ProjectTaskValidationException;
 use SmolCms\Service\DB\ProjectEntityService;
+use SmolCms\Service\DB\ProjectStateEntityService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Project\TaskService;
 use SmolCms\TestUtils\AssertThrowsTrait;
@@ -31,6 +33,9 @@ class TaskServiceTest extends FunctionalTestCase
 
     #[Autowire]
     private ProjectEntityService $projectEntityService;
+
+    #[Autowire]
+    private ProjectStateEntityService $projectStateEntityService;
 
     #[Autowire]
     private UserService $userService;
@@ -834,6 +839,49 @@ class TaskServiceTest extends FunctionalTestCase
         );
         self::assertSame('WIP', $created['projects'][0]['stateName']);
         self::assertSame([$blocker['id']], array_column($created['dependencies'], 'id'));
+    }
+
+    public function testMissingWipStateIsRejectedOnCreateAndStateChangePaths(): void
+    {
+        $owner = $this->createUserFixture('task-no-wip-owner', 'Task Test User');
+        $fixture = $this->createProjectFixture($owner->getId(), 'NWP');
+        $projectId = IdTestUtils::requireId($fixture['project']->getId());
+        $wipStateId = IdTestUtils::requireId($fixture['states']['WIP']->getId());
+        $doneState = $fixture['states']['Done'];
+        $task = $this->taskService->createTask($owner->getId(), 'Existing task', '', 5, [$projectId]);
+        $taskId = IdTestUtils::requireId($task['id']);
+
+        self::assertTrue($this->projectStateEntityService->deleteOneForProject($projectId, $wipStateId));
+        $doneStateId = IdTestUtils::requireId($doneState->getId());
+
+        $this->assertThrows(
+            InvalidStateException::class,
+            fn() => $this->taskService->createTask($owner->getId(), 'No WIP', '', 5, [$projectId]),
+        );
+        $this->assertThrows(
+            InvalidStateException::class,
+            fn() => $this->taskService->updateState(
+                $owner->getId(),
+                $projectId,
+                $taskId,
+                $doneStateId,
+            ),
+        );
+        $this->assertThrows(
+            InvalidStateException::class,
+            fn() => $this->taskService->assertDependenciesDoneForTransition(
+                $projectId,
+                $taskId,
+                $doneState,
+            ),
+        );
+
+        self::assertSame(1, $this->taskService->search($owner->getId(), [])['total']);
+        $detail = $this->taskService->getTask($owner->getId(), $taskId);
+        self::assertNotNull($detail);
+        self::assertSame('TODO', $detail['projects'][0]['stateName']);
+        self::assertNotContains($wipStateId, array_column($detail['projects'][0]['states'], 'id'));
+        self::assertNull($this->projectStateEntityService->findOneForProject($projectId, $wipStateId));
     }
 
     public function testDynamicFieldsInheritAcrossProjectsAndValidateTypes(): void
