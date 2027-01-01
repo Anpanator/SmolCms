@@ -13,7 +13,9 @@ use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Image\ImageProcessingCandidate;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\Core\LoggingService;
+use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\File\FileSystemAccessService;
+use SmolCms\Service\Image\ImageFileCleanupService;
 use SmolCms\Service\Image\ImagePathLayout;
 use SmolCms\Service\Image\ImageStorageService;
 use SmolCms\Service\Image\ImageVariantGenerator;
@@ -37,6 +39,9 @@ class ImageVariantGeneratorTest extends SimpleTestCase
     #[Mock(FileSystemAccessService::class)]
     private FileSystemAccessService|MockObject $fileSystemAccessService;
 
+    #[StubAttribute(ImageEntityService::class)]
+    private ImageEntityService|Stub $imageEntityService;
+
     #[StubAttribute(LoggingService::class)]
     private LoggingService|Stub $loggingService;
 
@@ -45,13 +50,18 @@ class ImageVariantGeneratorTest extends SimpleTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $imageFileCleanupService = new ImageFileCleanupService(
+            $this->imageEntityService,
+            $this->fileSystemAccessService,
+            $this->loggingService,
+        );
         $this->testee = new ImageVariantGenerator(
             $this->thumbStorage,
             $this->sampleStorage,
             $this->downloadStorage,
             self::STORAGE_PATH,
             $this->fileSystemAccessService,
-            $this->loggingService,
+            $imageFileCleanupService,
         );
     }
 

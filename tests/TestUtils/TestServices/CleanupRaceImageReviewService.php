@@ -7,7 +7,7 @@ use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
-use SmolCms\Service\File\FileSystemAccessService;
+use SmolCms\Service\Image\ImageFileCleanupService;
 use SmolCms\Service\Image\ImageQueryService;
 use SmolCms\Service\Image\ImageReviewService;
 
@@ -22,8 +22,8 @@ readonly class CleanupRaceImageReviewService extends ImageReviewService
         ImageQueryService       $imageQueryService,
         UserService             $userService,
         LoggingService          $loggingService,
-        FileSystemAccessService $fileSystemAccessService,
         AuditLogService         $auditLogService,
+        ImageFileCleanupService $imageFileCleanupService,
         private CleanupRaceHook $hook,
     )
     {
@@ -32,8 +32,8 @@ readonly class CleanupRaceImageReviewService extends ImageReviewService
             $imageQueryService,
             $userService,
             $loggingService,
-            $fileSystemAccessService,
             $auditLogService,
+            $imageFileCleanupService,
         );
     }
 

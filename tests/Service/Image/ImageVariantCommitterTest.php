@@ -14,6 +14,7 @@ use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\File\FileSystemAccessService;
+use SmolCms\Service\Image\ImageFileCleanupService;
 use SmolCms\Service\Image\ImageProcessingPolicy;
 use SmolCms\Service\Image\ImageStorageService;
 use SmolCms\Service\Image\ImageVariantCommitter;
@@ -51,14 +52,18 @@ class ImageVariantCommitterTest extends SimpleTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $imageFileCleanupService = new ImageFileCleanupService(
+            $this->imageEntityService,
+            $this->fileSystemAccessService,
+            $this->loggingService,
+        );
         $this->testee = new ImageVariantCommitter(
             $this->imageEntityService,
             $this->processingPolicy,
             $this->thumbStorage,
             $this->sampleStorage,
             $this->downloadStorage,
-            $this->fileSystemAccessService,
-            $this->loggingService,
+            $imageFileCleanupService,
         );
     }
 

@@ -4,15 +4,12 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\Image;
 
-use InvalidArgumentException;
 use SmolCms\Data\Constant\ImageFileVariant;
 use SmolCms\Data\Constant\ImageStatus;
-use SmolCms\Data\Constant\LogLevel;
 use SmolCms\Data\Image\GeneratedImageVariants;
+use SmolCms\Data\Image\ImageFileReference;
 use SmolCms\Data\Persistence\ImageEntity;
-use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\DB\ImageEntityService;
-use SmolCms\Service\File\FileSystemAccessService;
 use Throwable;
 
 /**
@@ -31,8 +28,7 @@ readonly class ImageVariantCommitter
         private ImageStorageService $thumbStorage,
         private ImageStorageService $sampleStorage,
         private ImageStorageService $downloadStorage,
-        private FileSystemAccessService $fileSystemAccessService,
-        private LoggingService $loggingService,
+        private ImageFileCleanupService $imageFileCleanupService,
     ) {
     }
 
@@ -43,7 +39,7 @@ readonly class ImageVariantCommitter
     public function persistVariants(array $entities, GeneratedImageVariants $variants): int
     {
         $processed = 0;
-        /** @var list<array{variant: ImageFileVariant, filename: string, path: string}> $movedVariants */
+        /** @var list<ImageFileReference> $movedVariants */
         $movedVariants = [];
 
         try {
@@ -70,30 +66,30 @@ readonly class ImageVariantCommitter
                     return;
                 }
 
-                $movedVariants[] = [
-                    'variant' => ImageFileVariant::THUMB,
-                    'filename' => $variants->thumbFilename,
-                    'path' => $this->thumbStorage->moveTemporaryFile(
+                $movedVariants[] = ImageFileReference::variant(
+                    ImageFileVariant::THUMB,
+                    $variants->thumbFilename,
+                    $this->thumbStorage->moveTemporaryFile(
                         $variants->thumbTemporaryPath,
                         $variants->thumbRelativePath,
                     ),
-                ];
-                $movedVariants[] = [
-                    'variant' => ImageFileVariant::SAMPLE,
-                    'filename' => $variants->sampleFilename,
-                    'path' => $this->sampleStorage->moveTemporaryFile(
+                );
+                $movedVariants[] = ImageFileReference::variant(
+                    ImageFileVariant::SAMPLE,
+                    $variants->sampleFilename,
+                    $this->sampleStorage->moveTemporaryFile(
                         $variants->sampleTemporaryPath,
                         $variants->sampleRelativePath,
                     ),
-                ];
-                $movedVariants[] = [
-                    'variant' => ImageFileVariant::DOWNLOAD,
-                    'filename' => $variants->downloadFilename,
-                    'path' => $this->downloadStorage->moveTemporaryFile(
+                );
+                $movedVariants[] = ImageFileReference::variant(
+                    ImageFileVariant::DOWNLOAD,
+                    $variants->downloadFilename,
+                    $this->downloadStorage->moveTemporaryFile(
                         $variants->downloadTemporaryPath,
                         $variants->downloadRelativePath,
                     ),
-                ];
+                );
 
                 foreach ($entitiesToSave as $entity) {
                     $this->applyVariantMetadata($entity, $variants);
@@ -105,7 +101,7 @@ readonly class ImageVariantCommitter
             $this->deleteUnreferencedMovedVariants($movedVariants);
             throw $throwable;
         } finally {
-            $this->deleteTemporaryPaths($variants->getTemporaryPaths());
+            $this->imageFileCleanupService->deleteTemporaryFiles($variants->getTemporaryPaths());
         }
 
         return $processed;
@@ -131,75 +127,14 @@ readonly class ImageVariantCommitter
      * save, or commit failed. Content-addressed files may already be referenced by
      * another row, so each candidate is rechecked under the write lock.
      *
-     * @param list<array{variant: ImageFileVariant, filename: string, path: string}> $movedVariants
+     * @param list<ImageFileReference> $movedVariants
      */
     private function deleteUnreferencedMovedVariants(array $movedVariants): void
     {
-        if ($movedVariants === []) {
-            return;
-        }
-        if ($this->imageEntityService->isInTransaction()) {
-            // An outer transaction may still roll back a row that references these files.
-            $this->loggingService->log(
-                LogLevel::WARNING,
-                'Skipped cleanup of moved image variants because an outer transaction is open.'
-            );
-            return;
-        }
-
-        try {
-            $this->imageEntityService->runInTransaction(function () use ($movedVariants): void {
-                foreach ($movedVariants as $moved) {
-                    if ($this->hasVariantFilenameReference($moved['variant'], $moved['filename'])) {
-                        continue;
-                    }
-                    try {
-                        if (!$this->fileSystemAccessService->fileExists($moved['path'])) {
-                            continue;
-                        }
-                        $this->fileSystemAccessService->deleteFile($moved['path']);
-                    } catch (Throwable $throwable) {
-                        $this->loggingService->log(
-                            LogLevel::WARNING,
-                            "Could not delete moved image variant {$moved['path']}: {$throwable->getMessage()}"
-                        );
-                    }
-                }
-            });
-        } catch (Throwable $throwable) {
-            $this->loggingService->log(
-                LogLevel::WARNING,
-                'Could not clean up moved image variants: ' . $throwable->getMessage()
-            );
-        }
-    }
-
-    private function hasVariantFilenameReference(ImageFileVariant $variant, string $filename): bool
-    {
-        return match ($variant) {
-            ImageFileVariant::THUMB => $this->imageEntityService->hasThumbFilenameReference($filename),
-            ImageFileVariant::SAMPLE => $this->imageEntityService->hasSampleFilenameReference($filename),
-            ImageFileVariant::DOWNLOAD => $this->imageEntityService->hasDownloadFilenameReference($filename),
-            ImageFileVariant::ORIGINAL => throw new InvalidArgumentException(
-                'Original files are referenced by checksum, not by variant filename.'
-            ),
-        };
-    }
-
-    /** @param list<string> $paths */
-    private function deleteTemporaryPaths(array $paths): void
-    {
-        foreach ($paths as $path) {
-            try {
-                if ($this->fileSystemAccessService->fileExists($path)) {
-                    $this->fileSystemAccessService->deleteFile($path);
-                }
-            } catch (Throwable $throwable) {
-                $this->loggingService->log(
-                    LogLevel::WARNING,
-                    "Could not delete temporary image file $path: {$throwable->getMessage()}"
-                );
-            }
-        }
+        $this->imageFileCleanupService->deleteUnreferencedFiles(
+            $movedVariants,
+            'Skipped cleanup of moved image variants because an outer transaction is open.',
+            'Could not clean up moved image variants',
+        );
     }
 }

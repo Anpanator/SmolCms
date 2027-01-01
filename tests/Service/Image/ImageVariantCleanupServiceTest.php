@@ -13,6 +13,7 @@ use SmolCms\Exception\FileAccessException;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\File\FileSystemAccessService;
+use SmolCms\Service\Image\ImageFileCleanupService;
 use SmolCms\Service\Image\ImageStorageService;
 use SmolCms\Service\Image\ImageVariantCleanupService;
 use SmolCms\TestUtils\Attributes\Mock;
@@ -51,6 +52,11 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
         $this->thumbStorage->method('getStoragePath')->willReturn(self::THUMB_PATH);
         $this->sampleStorage->method('getStoragePath')->willReturn(self::SAMPLE_PATH);
         $this->downloadStorage->method('getStoragePath')->willReturn(self::DOWNLOAD_PATH);
+        $imageFileCleanupService = new ImageFileCleanupService(
+            $this->imageEntityService,
+            $this->fileSystemAccessService,
+            $this->loggingService,
+        );
         $this->testee = new ImageVariantCleanupService(
             $this->thumbStorage,
             $this->sampleStorage,
@@ -58,6 +64,7 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
             $this->imageEntityService,
             $this->fileSystemAccessService,
             $this->loggingService,
+            $imageFileCleanupService,
         );
     }
 
@@ -116,20 +123,22 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
         $this->imageEntityService->expects(self::exactly(2))
             ->method('runInTransaction')
             ->willReturnCallback(static fn(callable $operation): mixed => $operation());
-        $this->imageEntityService->expects(self::once())
-            ->method('hasThumbFilenameReference')
-            ->with($thumbUnreferenced)
-            ->willReturn(false);
-        $this->imageEntityService->expects(self::once())
-            ->method('hasDownloadFilenameReference')
-            ->with($downloadUnreferenced)
-            ->willReturn(false);
-        $this->imageEntityService->expects(self::never())->method('hasSampleFilenameReference');
+        $referenceChecks = [];
+        $this->imageEntityService->expects(self::exactly(2))
+            ->method('hasVariantFilenameReference')
+            ->willReturnCallback(static function (ImageFileVariant $variant, string $fileName) use (
+                &$referenceChecks,
+            ): bool {
+                $referenceChecks[] = [$variant, $fileName];
+                return false;
+            });
         $this->fileSystemAccessService->expects(self::exactly(4))
-            ->method('deleteFileIfExists')
-            ->willReturnCallback(static function (string $path) use (&$deletedPaths): bool {
+            ->method('fileExists')
+            ->willReturn(true);
+        $this->fileSystemAccessService->expects(self::exactly(4))
+            ->method('deleteFile')
+            ->willReturnCallback(static function (string $path) use (&$deletedPaths): void {
                 $deletedPaths[] = $path;
-                return true;
             });
         $this->loggingService->expects(self::exactly(4))
             ->method('log')
@@ -140,6 +149,13 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
         $this->testee->cleanupVariants(10);
 
         self::assertSame($expectedDeleted, $deletedPaths);
+        self::assertEqualsCanonicalizing(
+            [
+                [ImageFileVariant::THUMB, $thumbUnreferenced],
+                [ImageFileVariant::DOWNLOAD, $downloadUnreferenced],
+            ],
+            $referenceChecks,
+        );
         self::assertCount(4, $logEntries);
         foreach ($logEntries as [$level]) {
             self::assertSame(LogLevel::WARNING, $level);
@@ -181,10 +197,11 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
             ->method('runInTransaction')
             ->willReturnCallback(static fn(callable $operation): mixed => $operation());
         $this->imageEntityService->expects(self::once())
-            ->method('hasThumbFilenameReference')
-            ->with($final)
+            ->method('hasVariantFilenameReference')
+            ->with(ImageFileVariant::THUMB, $final)
             ->willReturn(true);
-        $this->fileSystemAccessService->expects(self::never())->method('deleteFileIfExists');
+        $this->fileSystemAccessService->expects(self::never())->method('fileExists');
+        $this->fileSystemAccessService->expects(self::never())->method('deleteFile');
         $this->loggingService->expects(self::never())->method('log');
 
         $this->testee->cleanupVariants(1);
@@ -221,15 +238,18 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
             ->method('runInTransaction')
             ->willReturnCallback(static fn(callable $operation): mixed => $operation());
         $this->imageEntityService->expects(self::once())
-            ->method('hasThumbFilenameReference')
-            ->with($orphan)
+            ->method('hasVariantFilenameReference')
+            ->with(ImageFileVariant::THUMB, $orphan)
             ->willReturn(false);
         $this->fileSystemAccessService->expects(self::once())
-            ->method('deleteFileIfExists')
+            ->method('fileExists')
             ->with(self::THUMB_PATH . '/bb/' . $orphan)
-            ->willReturnCallback(static function (string $path) use (&$deletedPaths): bool {
+            ->willReturn(true);
+        $this->fileSystemAccessService->expects(self::once())
+            ->method('deleteFile')
+            ->with(self::THUMB_PATH . '/bb/' . $orphan)
+            ->willReturnCallback(static function (string $path) use (&$deletedPaths): void {
                 $deletedPaths[] = $path;
-                return true;
             });
         $this->loggingService->expects(self::once())
             ->method('log')
@@ -262,10 +282,12 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
             ->with(self::THUMB_PATH . '/aa')
             ->willReturn([$first, $second]);
         $this->fileSystemAccessService->expects(self::exactly(2))
-            ->method('deleteFileIfExists')
-            ->willReturnCallback(static function (string $path) use (&$deletedPaths): bool {
+            ->method('fileExists')
+            ->willReturn(true);
+        $this->fileSystemAccessService->expects(self::exactly(2))
+            ->method('deleteFile')
+            ->willReturnCallback(static function (string $path) use (&$deletedPaths): void {
                 $deletedPaths[] = $path;
-                return true;
             });
         $this->imageEntityService->expects(self::never())->method('findReferencedVariantFileNames');
         $this->imageEntityService->expects(self::never())->method('runInTransaction');
@@ -305,20 +327,22 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
             ->method('runInTransaction')
             ->willReturnCallback(static fn(callable $operation): mixed => $operation());
         $this->imageEntityService->expects(self::once())
-            ->method('hasThumbFilenameReference')
-            ->with($orphan)
+            ->method('hasVariantFilenameReference')
+            ->with(ImageFileVariant::THUMB, $orphan)
             ->willReturn(false);
         $this->fileSystemAccessService->expects(self::exactly(2))
-            ->method('deleteFileIfExists')
+            ->method('fileExists')
+            ->willReturn(true);
+        $this->fileSystemAccessService->expects(self::exactly(2))
+            ->method('deleteFile')
             ->willReturnCallback(static function (string $path) use (
                 $failingTemp,
                 &$deletedPaths,
-            ): bool {
+            ): void {
                 if (str_ends_with($path, $failingTemp)) {
                     throw new RuntimeException('permission denied');
                 }
                 $deletedPaths[] = $path;
-                return true;
             });
         $this->loggingService->expects(self::exactly(2))
             ->method('log')
@@ -331,7 +355,7 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
         self::assertSame([self::THUMB_PATH . '/aa/' . $orphan], $deletedPaths);
         self::assertSame(LogLevel::WARNING, $logEntries[0][0]);
         self::assertStringContainsString(
-            'Could not delete stale temporary image variant ' . self::THUMB_PATH . '/aa/' . $failingTemp,
+            'Could not delete image file ' . self::THUMB_PATH . '/aa/' . $failingTemp,
             $logEntries[0][1],
         );
         self::assertStringContainsString('permission denied', $logEntries[0][1]);
@@ -364,15 +388,17 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
             ->method('runInTransaction')
             ->willReturnCallback(static fn(callable $operation): mixed => $operation());
         $this->imageEntityService->expects(self::exactly(2))
-            ->method('hasThumbFilenameReference')
+            ->method('hasVariantFilenameReference')
             ->willReturn(false);
         $this->fileSystemAccessService->expects(self::exactly(2))
-            ->method('deleteFileIfExists')
-            ->willReturnCallback(static function (string $path) use ($firstPath): bool {
+            ->method('fileExists')
+            ->willReturn(true);
+        $this->fileSystemAccessService->expects(self::exactly(2))
+            ->method('deleteFile')
+            ->willReturnCallback(static function (string $path) use ($firstPath): void {
                 if ($path === $firstPath) {
                     throw new RuntimeException('disk error');
                 }
-                return true;
             });
         $this->loggingService->expects(self::exactly(3))
             ->method('log')
@@ -383,7 +409,7 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
         $this->testee->cleanupVariants(10);
 
         self::assertStringContainsString($firstPath, $logEntries[0][1]);
-        self::assertStringContainsString('Could not delete image variant ' . $firstPath, $logEntries[1][1]);
+        self::assertStringContainsString('Could not delete image file ' . $firstPath, $logEntries[1][1]);
         self::assertStringContainsString('disk error', $logEntries[1][1]);
         self::assertStringContainsString($second, $logEntries[2][1]);
     }
@@ -410,10 +436,12 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
             ->with(self::SAMPLE_PATH . '/aa')
             ->willReturn([$sampleTemp]);
         $this->fileSystemAccessService->expects(self::once())
-            ->method('deleteFileIfExists')
-            ->willReturnCallback(static function (string $path) use (&$deletedPaths): bool {
+            ->method('fileExists')
+            ->willReturn(true);
+        $this->fileSystemAccessService->expects(self::once())
+            ->method('deleteFile')
+            ->willReturnCallback(static function (string $path) use (&$deletedPaths): void {
                 $deletedPaths[] = $path;
-                return true;
             });
         $this->imageEntityService->expects(self::never())->method('findReferencedVariantFileNames');
         $this->imageEntityService->expects(self::never())->method('runInTransaction');
@@ -452,10 +480,12 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
             ->willThrowException(new RuntimeException('database unavailable'));
         $this->imageEntityService->expects(self::never())->method('runInTransaction');
         $this->fileSystemAccessService->expects(self::once())
-            ->method('deleteFileIfExists')
-            ->willReturnCallback(static function (string $path) use (&$deletedPaths): bool {
+            ->method('fileExists')
+            ->willReturn(true);
+        $this->fileSystemAccessService->expects(self::once())
+            ->method('deleteFile')
+            ->willReturnCallback(static function (string $path) use (&$deletedPaths): void {
                 $deletedPaths[] = $path;
-                return true;
             });
         $this->loggingService->expects(self::exactly(2))
             ->method('log')
@@ -491,8 +521,9 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
             ->method('isInTransaction')
             ->willReturn(true);
         $this->imageEntityService->expects(self::never())->method('runInTransaction');
-        $this->imageEntityService->expects(self::never())->method('hasThumbFilenameReference');
-        $this->fileSystemAccessService->expects(self::never())->method('deleteFileIfExists');
+        $this->imageEntityService->expects(self::never())->method('hasVariantFilenameReference');
+        $this->fileSystemAccessService->expects(self::never())->method('fileExists');
+        $this->fileSystemAccessService->expects(self::never())->method('deleteFile');
         $this->loggingService->expects(self::once())
             ->method('log')
             ->with(
@@ -510,7 +541,8 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
             ->willReturn(false);
         $this->fileSystemAccessService->expects(self::never())->method('listDirectories');
         $this->fileSystemAccessService->expects(self::never())->method('listFiles');
-        $this->fileSystemAccessService->expects(self::never())->method('deleteFileIfExists');
+        $this->fileSystemAccessService->expects(self::never())->method('fileExists');
+        $this->fileSystemAccessService->expects(self::never())->method('deleteFile');
         $this->imageEntityService->expects(self::never())->method('findReferencedVariantFileNames');
         $this->imageEntityService->expects(self::never())->method('runInTransaction');
         $this->loggingService->expects(self::never())->method('log');
@@ -522,7 +554,8 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
     {
         $this->fileSystemAccessService->expects(self::never())->method('directoryExists');
         $this->fileSystemAccessService->expects(self::never())->method('listDirectories');
-        $this->fileSystemAccessService->expects(self::never())->method('deleteFileIfExists');
+        $this->fileSystemAccessService->expects(self::never())->method('fileExists');
+        $this->fileSystemAccessService->expects(self::never())->method('deleteFile');
         $this->imageEntityService->expects(self::never())->method('findReferencedVariantFileNames');
         $this->imageEntityService->expects(self::never())->method('runInTransaction');
         $this->loggingService->expects(self::never())->method('log');

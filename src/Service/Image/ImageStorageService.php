@@ -123,15 +123,9 @@ readonly class ImageStorageService
         return $this->storagePath;
     }
 
-    /** Removes a stored original after a failed upload transaction. */
-    public function deleteOriginal(string $checksum, ImageType $imageType): void
+    /** Absolute path of a stored original file in the flat original directory. */
+    public function getOriginalFilePath(string $checksum, string $extension): string
     {
-        $path = $this->storagePath . '/' . ImagePathLayout::originalRelativePath(
-            $checksum,
-            $imageType->getFileExtension(),
-        );
-        if ($this->fileSystemAccessService->fileExists($path)) {
-            $this->fileSystemAccessService->deleteFile($path);
-        }
+        return $this->storagePath . '/' . ImagePathLayout::originalRelativePath($checksum, $extension);
     }
 }

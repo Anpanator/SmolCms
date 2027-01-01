@@ -12,6 +12,7 @@ use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\File\FileSystemAccessService;
+use SmolCms\Service\Image\ImageFileCleanupService;
 use SmolCms\Service\Image\ImageOriginalCleanupService;
 use SmolCms\Service\Image\ImagePathLayout;
 use SmolCms\Service\Image\ImageProcessingPolicy;
@@ -40,12 +41,18 @@ class ImageOriginalCleanupServiceTest extends SimpleTestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $imageFileCleanupService = new ImageFileCleanupService(
+            $this->imageEntityService,
+            $this->fileSystemAccessService,
+            $this->loggingService,
+        );
         $this->testee = new ImageOriginalCleanupService(
             $this->imageEntityService,
             $this->processingPolicy,
             $this->fileSystemAccessService,
             $this->loggingService,
             self::STORAGE_PATH,
+            $imageFileCleanupService,
         );
     }
 

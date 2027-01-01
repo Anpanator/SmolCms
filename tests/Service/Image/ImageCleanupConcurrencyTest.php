@@ -26,6 +26,7 @@ use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\QueryBuilder;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\File\FileSystemAccessService;
+use SmolCms\Service\Image\ImageFileCleanupService;
 use SmolCms\Service\Image\ImageProcessingService;
 use SmolCms\Service\Image\ImageQueryService;
 use SmolCms\Service\Image\ImageResizer;
@@ -121,8 +122,8 @@ class ImageCleanupConcurrencyTest extends FunctionalTestCase
                     ImageQueryService::class,
                     UserService::class,
                     LoggingService::class,
-                    FileSystemAccessService::class,
                     AuditLogService::class,
+                    ImageFileCleanupService::class,
                     self::$hook,
                 ],
             ),
@@ -314,7 +315,7 @@ class ImageCleanupConcurrencyTest extends FunctionalTestCase
 
         $checkBlocked = false;
         $unlinkBlocked = false;
-        self::$hook->setAfterReferenceCheck(function () use ($image, &$checkBlocked): void {
+        self::$hook->setAfterOriginalReferenceCheck(function () use ($image, &$checkBlocked): void {
             $this->assertConcurrentInsertBlocked($image, $checkBlocked);
         });
         self::$hook->setBeforeDeleteFile(function () use ($image, &$unlinkBlocked): void {
@@ -1239,11 +1240,15 @@ class ImageCleanupConcurrencyTest extends FunctionalTestCase
         });
 
         $cleanupHeldWriteLock = false;
-        self::$hook->setBeforeDeleteOriginal(function () use (
+        self::$hook->setBeforeDeleteFile(function (string $path) use (
             $checksum,
             $extension,
+            $originalPath,
             &$cleanupHeldWriteLock,
         ): void {
+            if ($path !== $originalPath) {
+                return;
+            }
             try {
                 $this->insertConcurrentImageByChecksum($checksum, $extension);
             } catch (PDOException $exception) {

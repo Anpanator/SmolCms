@@ -56,10 +56,4 @@ readonly class CleanupRaceImageStorageService extends ImageStorageService
         $this->hook->afterVariantStored($relativePath);
         return $path;
     }
-
-    public function deleteOriginal(string $checksum, ImageType $imageType): void
-    {
-        $this->hook->beforeDeleteOriginal();
-        parent::deleteOriginal($checksum, $imageType);
-    }
 }

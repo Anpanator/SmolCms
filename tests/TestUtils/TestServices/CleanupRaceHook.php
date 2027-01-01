@@ -13,8 +13,6 @@ use Closure;
 final class CleanupRaceHook
 {
     private ?Closure $afterDeleteCommit = null;
-    private ?Closure $beforeDeleteOriginal = null;
-    private ?Closure $afterReferenceCheck = null;
     private ?Closure $afterVariantReferenceCheck = null;
     private ?Closure $afterOriginalReferenceCheck = null;
     private ?Closure $afterOriginalStored = null;
@@ -30,16 +28,6 @@ final class CleanupRaceHook
     public function setAfterDeleteCommit(?Closure $callback): void
     {
         $this->afterDeleteCommit = $callback;
-    }
-
-    public function setBeforeDeleteOriginal(?Closure $callback): void
-    {
-        $this->beforeDeleteOriginal = $callback;
-    }
-
-    public function setAfterReferenceCheck(?Closure $callback): void
-    {
-        $this->afterReferenceCheck = $callback;
     }
 
     public function setAfterVariantReferenceCheck(?Closure $callback): void
@@ -101,20 +89,6 @@ final class CleanupRaceHook
     {
         $callback = $this->afterDeleteCommit;
         $this->afterDeleteCommit = null;
-        $callback?->__invoke();
-    }
-
-    public function beforeDeleteOriginal(): void
-    {
-        $callback = $this->beforeDeleteOriginal;
-        $this->beforeDeleteOriginal = null;
-        $callback?->__invoke();
-    }
-
-    public function afterReferenceCheck(): void
-    {
-        $callback = $this->afterReferenceCheck;
-        $this->afterReferenceCheck = null;
         $callback?->__invoke();
     }
 
@@ -196,8 +170,6 @@ final class CleanupRaceHook
     public function reset(): void
     {
         $this->afterDeleteCommit = null;
-        $this->beforeDeleteOriginal = null;
-        $this->afterReferenceCheck = null;
         $this->afterVariantReferenceCheck = null;
         $this->afterOriginalReferenceCheck = null;
         $this->afterOriginalStored = null;

@@ -9,14 +9,12 @@ use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\ImageFileVariant;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Constant\LogLevel;
+use SmolCms\Data\Image\ImageFileReference;
 use SmolCms\Data\Persistence\ImageEntity;
-use SmolCms\Exception\FileAccessException;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
-use SmolCms\Service\File\FileSystemAccessService;
-use Throwable;
 
 /**
  * Image moderation: review queue listing, approval and rejection, plus the
@@ -44,12 +42,12 @@ readonly class ImageReviewService
     public const int QUEUE_LIMIT = 200;
 
     public function __construct(
-        private ImageEntityService      $imageEntityService,
-        private ImageQueryService       $imageQueryService,
-        private UserService             $userService,
-        private LoggingService          $loggingService,
-        private FileSystemAccessService $fileSystemAccessService,
-        private AuditLogService         $auditLogService,
+        private ImageEntityService       $imageEntityService,
+        private ImageQueryService        $imageQueryService,
+        private UserService              $userService,
+        private LoggingService           $loggingService,
+        private AuditLogService          $auditLogService,
+        private ImageFileCleanupService  $imageFileCleanupService,
     )
     {
     }
@@ -283,18 +281,19 @@ readonly class ImageReviewService
      * makes the actual reference decision under the write lock, so this method
      * deliberately performs no database reads.
      *
-     * @return list<array{path: string, image: ImageEntity, variant: ImageFileVariant}>
+     * @return list<ImageFileReference>
      */
     private function collectImageFilesForDeletion(ImageEntity $entity): array
     {
         $files = [
-            [
-                'path' => IMAGE_STORAGE_DIR . '/' . ImagePathLayout::originalRelativePath(
+            ImageFileReference::original(
+                IMAGE_STORAGE_DIR . '/' . ImagePathLayout::originalRelativePath(
                     $entity->getChecksum(),
                     $entity->getOriginalExtension()
                 ),
-                'variant' => ImageFileVariant::ORIGINAL,
-            ],
+                $entity->getChecksum(),
+                $entity->getOriginalExtension(),
+            ),
         ];
         $variantFileNames = [
             IMAGE_THUMB_DIR => [$entity->getThumbFilename(), ImageFileVariant::THUMB],
@@ -320,17 +319,14 @@ readonly class ImageReviewService
                 );
                 continue;
             }
-            $files[] = [
-                'path' => $baseDir . '/' . $relativePath,
-                'variant' => $variant,
-            ];
+            $files[] = ImageFileReference::variant(
+                $variant,
+                $fileName,
+                $baseDir . '/' . $relativePath,
+            );
         }
 
-        $paths = [];
-        foreach ($files as ['path' => $path, 'variant' => $variant]) {
-            $paths[] = ['path' => $path, 'image' => $entity, 'variant' => $variant];
-        }
-        return $paths;
+        return $files;
     }
 
     /**
@@ -355,49 +351,14 @@ readonly class ImageReviewService
      * yet, so unlinking now could make an outer rollback restore the row without
      * its files; that case is skipped and logged.
      *
-     * @param list<array{path: string, image: ImageEntity, variant: ImageFileVariant}> $files
+     * @param list<ImageFileReference> $files
      */
     protected function deleteImageFilesAfterCommit(array $files): void
     {
-        if ($files === []) {
-            return;
-        }
-        if ($this->imageEntityService->isInTransaction()) {
-            $this->loggingService->log(
-                LogLevel::WARNING,
-                'Skipped post-commit image file cleanup because an outer transaction is open.',
-            );
-            return;
-        }
-
-        try {
-            $this->imageEntityService->runInTransaction(function () use ($files): void {
-                foreach ($files as ['path' => $path, 'image' => $image, 'variant' => $variant]) {
-                    if ($this->imageEntityService->hasOtherImageReference($image, $variant)) {
-                        continue;
-                    }
-                    try {
-                        if (!$this->fileSystemAccessService->fileExists($path)) {
-                            continue;
-                        }
-                        $this->fileSystemAccessService->deleteFile($path);
-                    } catch (FileAccessException) {
-                        $this->loggingService->log(
-                            LogLevel::WARNING,
-                            sprintf(
-                                'Could not delete image file "%s" of image %d.',
-                                $path,
-                                $image->getId() ?? 0,
-                            )
-                        );
-                    }
-                }
-            });
-        } catch (Throwable $throwable) {
-            $this->loggingService->log(
-                LogLevel::WARNING,
-                'Could not complete post-commit image file cleanup: ' . $throwable->getMessage(),
-            );
-        }
+        $this->imageFileCleanupService->deleteUnreferencedFiles(
+            $files,
+            'Skipped post-commit image file cleanup because an outer transaction is open.',
+            'Could not complete post-commit image file cleanup',
+        );
     }
 }

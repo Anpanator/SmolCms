@@ -118,6 +118,23 @@ readonly class ImageEntityService extends EntityService
         return $this->hasFilenameReference('download_filename', $downloadFilename);
     }
 
+    public function hasVariantFilenameReference(ImageFileVariant $variant, string $fileName): bool
+    {
+        return match ($variant) {
+            ImageFileVariant::THUMB => $this->hasThumbFilenameReference($fileName),
+            ImageFileVariant::SAMPLE => $this->hasSampleFilenameReference($fileName),
+            ImageFileVariant::DOWNLOAD => $this->hasDownloadFilenameReference($fileName),
+            ImageFileVariant::ORIGINAL => throw new InvalidArgumentException(
+                'Original files are referenced by checksum, not by variant filename.'
+            ),
+        };
+    }
+
+    public function hasOriginalReference(string $checksum, string $extension): bool
+    {
+        return $this->findByOriginalChecksum($checksum, $extension) !== [];
+    }
+
     /**
      * File names of every variant still referenced by an image record, including
      * rows queued for deletion so their files can be restored.
@@ -631,56 +648,6 @@ readonly class ImageEntityService extends EntityService
             ->orderByColumn('upload_date');
         $result = $this->execute($qc);
         return $result ?? [];
-    }
-
-    public function hasOtherImageReference(ImageEntity $image, ImageFileVariant $variant): bool
-    {
-        $imageId = $image->getId();
-        if ($imageId === null) {
-            return false;
-        }
-
-        $criteria = new QueryCriteria();
-        $criteria->select(ImageEntity::class)
-            ->andWhereColumn('id', QueryCriteria::OPERATOR_NOT_EQUALS, 'image_id')
-            ->maxResults(1);
-        $parameters = ['image_id' => $imageId];
-
-        switch ($variant) {
-            case ImageFileVariant::ORIGINAL:
-                $criteria->andWhereColumn('checksum', QueryCriteria::OPERATOR_EQUALS, 'checksum')
-                    ->andWhereColumn('original_extension', QueryCriteria::OPERATOR_EQUALS, 'original_extension');
-                $parameters['checksum'] = $image->getChecksum();
-                $parameters['original_extension'] = $image->getOriginalExtension();
-                break;
-            case ImageFileVariant::THUMB:
-                $filename = $image->getThumbFilename();
-                if ($filename === null) {
-                    return false;
-                }
-                $criteria->andWhereColumn('thumb_filename', QueryCriteria::OPERATOR_EQUALS, 'filename');
-                $parameters['filename'] = $filename;
-                break;
-            case ImageFileVariant::SAMPLE:
-                $filename = $image->getSampleFilename();
-                if ($filename === null) {
-                    return false;
-                }
-                $criteria->andWhereColumn('sample_filename', QueryCriteria::OPERATOR_EQUALS, 'filename');
-                $parameters['filename'] = $filename;
-                break;
-            case ImageFileVariant::DOWNLOAD:
-                $filename = $image->getDownloadFilename();
-                if ($filename === null) {
-                    return false;
-                }
-                $criteria->andWhereColumn('download_filename', QueryCriteria::OPERATOR_EQUALS, 'filename');
-                $parameters['filename'] = $filename;
-                break;
-        }
-
-        $criteria->withParameters($parameters);
-        return ($this->execute($criteria) ?? []) !== [];
     }
 
     public function deleteById(int $id): void

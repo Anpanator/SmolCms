@@ -8,7 +8,7 @@ use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\ContextKey;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\ImageStatus;
-use SmolCms\Data\Constant\LogLevel;
+use SmolCms\Data\Image\ImageFileReference;
 use SmolCms\Data\Image\ImageType;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Data\Upload\ImageUploadFailure;
@@ -19,7 +19,6 @@ use SmolCms\Exception\DuplicateImageException;
 use SmolCms\Exception\FileAccessException;
 use SmolCms\Exception\InvalidStateException;
 use SmolCms\Service\Core\ContextService;
-use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\File\FileSystemAccessService;
@@ -49,10 +48,10 @@ readonly class ImageUploadService
         private TagAssociationService    $tagAssociationService,
         private AuditLogService          $auditLogService,
         private ContextService           $contextService,
-        private LoggingService           $loggingService,
         private ImageUploadValidator     $imageUploadValidator,
         private ImageTypeDetectionFacade $imageTypeDetectionFacade,
         private FileSystemAccessService  $fileSystemAccessService,
+        private ImageFileCleanupService  $imageFileCleanupService,
     )
     {
     }
@@ -319,33 +318,17 @@ readonly class ImageUploadService
      */
     private function deleteUnreferencedOriginal(string $checksum, ImageType $imageType): void
     {
-        if ($this->imageEntityService->isInTransaction()) {
-            $this->loggingService->log(
-                LogLevel::WARNING,
-                'Skipped failed-upload original cleanup because an outer transaction is open.',
-            );
-            return;
-        }
-
-        try {
-            $this->imageEntityService->runInTransaction(function () use ($checksum, $imageType): void {
-                if ($this->imageEntityService->findByOriginalChecksum(
+        $extension = $imageType->getFileExtension();
+        $this->imageFileCleanupService->deleteUnreferencedFiles(
+            [
+                ImageFileReference::original(
+                    $this->imageStorageService->getOriginalFilePath($checksum, $extension),
                     $checksum,
-                    $imageType->getFileExtension(),
-                ) !== []) {
-                    return;
-                }
-                $this->imageStorageService->deleteOriginal($checksum, $imageType);
-            });
-        } catch (Throwable $throwable) {
-            $this->loggingService->log(
-                LogLevel::WARNING,
-                sprintf(
-                    'Could not remove original image "%s" after a failed upload: %s',
-                    $checksum . '.' . $imageType->getFileExtension(),
-                    $throwable->getMessage(),
+                    $extension,
                 ),
-            );
-        }
+            ],
+            'Skipped failed-upload original cleanup because an outer transaction is open.',
+            sprintf('Could not remove original image "%s" after a failed upload', $checksum . '.' . $extension),
+        );
     }
 }

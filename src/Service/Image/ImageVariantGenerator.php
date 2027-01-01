@@ -7,12 +7,10 @@ namespace SmolCms\Service\Image;
 use ErrorException;
 use GdImage;
 use RuntimeException;
-use SmolCms\Data\Constant\LogLevel;
 use SmolCms\Data\Image\GeneratedImageVariants;
 use SmolCms\Data\Image\ImageProcessingCandidate;
 use SmolCms\Data\Image\ImageType;
 use SmolCms\Data\Persistence\ImageEntity;
-use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\File\FileSystemAccessService;
 use Throwable;
 
@@ -35,7 +33,7 @@ readonly class ImageVariantGenerator
         private ImageStorageService $downloadStorage,
         private string $originalStoragePath,
         private FileSystemAccessService $fileSystemAccessService,
-        private LoggingService $loggingService,
+        private ImageFileCleanupService $imageFileCleanupService,
     ) {
     }
 
@@ -106,7 +104,7 @@ readonly class ImageVariantGenerator
             );
             $temporaryPaths[] = $downloadTemporaryPath;
         } catch (Throwable $throwable) {
-            $this->deleteTemporaryPaths($temporaryPaths);
+            $this->imageFileCleanupService->deleteTemporaryFiles($temporaryPaths);
             throw $throwable;
         }
 
@@ -125,23 +123,6 @@ readonly class ImageVariantGenerator
             format: $downloadExtension,
             fileSize: strlen($downloadContent),
         );
-    }
-
-    /** @param list<string> $paths */
-    private function deleteTemporaryPaths(array $paths): void
-    {
-        foreach ($paths as $path) {
-            try {
-                if ($this->fileSystemAccessService->fileExists($path)) {
-                    $this->fileSystemAccessService->deleteFile($path);
-                }
-            } catch (Throwable $throwable) {
-                $this->loggingService->log(
-                    LogLevel::WARNING,
-                    "Could not delete temporary image file $path: {$throwable->getMessage()}"
-                );
-            }
-        }
     }
 
     private function decodeOriginal(string $content, ImageEntity $entity): GdImage

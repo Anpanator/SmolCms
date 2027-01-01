@@ -198,4 +198,14 @@ class ImageStorageServiceTest extends SimpleTestCase
         $path = $this->testee->getStoragePath();
         self::assertSame(ROOT_DIR . self::TEST_STORAGE_DIR, $path);
     }
+
+    public function testGetOriginalFilePath_usesFlatStorageRoot(): void
+    {
+        $checksum = hash('sha256', 'original');
+
+        self::assertSame(
+            ROOT_DIR . self::TEST_STORAGE_DIR . '/' . $checksum . '.jpeg',
+            $this->testee->getOriginalFilePath($checksum, 'jpeg'),
+        );
+    }
 }

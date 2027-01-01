@@ -10,7 +10,6 @@ use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\File\FileSystemAccessService;
-use Throwable;
 
 /**
  * Bounded cleanup for completed and orphaned originals in the flat upload
@@ -28,6 +27,7 @@ readonly class ImageOriginalCleanupService
         private FileSystemAccessService $fileSystemAccessService,
         private LoggingService $loggingService,
         private string $originalStoragePath,
+        private ImageFileCleanupService $imageFileCleanupService,
     ) {
     }
 
@@ -82,25 +82,17 @@ readonly class ImageOriginalCleanupService
      */
     public function cleanupOriginal(string $fileName, string $checksum, string $extension): void
     {
-        if ($this->imageEntityService->isInTransaction()) {
-            // An outer transaction has not committed the row changes yet; a later
-            // worker pass retries after it commits, and a rollback stays consistent.
-            $this->loggingService->log(
-                LogLevel::WARNING,
-                "Skipped original cleanup of $fileName because an outer transaction is open."
-            );
-            return;
-        }
-
-        try {
-            $this->imageEntityService->runInTransaction(function () use ($fileName, $checksum, $extension): void {
+        $this->imageFileCleanupService->runCleanup(
+            "Skipped original cleanup of $fileName because an outer transaction is open.",
+            "Could not clean original $fileName",
+            function () use ($fileName, $checksum, $extension): void {
                 $entities = $this->imageEntityService->findByOriginalChecksum($checksum, $extension);
                 if ($entities === []) {
                     $this->loggingService->log(
                         LogLevel::WARNING,
                         "Original $fileName has no matching database image; deleting the orphaned original."
                     );
-                    $this->deleteOriginalFile($fileName);
+                    $this->imageFileCleanupService->deleteFileIfExists($this->originalStoragePath . '/' . $fileName);
                     return;
                 }
 
@@ -119,50 +111,32 @@ readonly class ImageOriginalCleanupService
                     LogLevel::WARNING,
                     "Original $fileName is already fully processed; skipping processing and deleting it."
                 );
-                $this->deleteOriginalFile($fileName);
-            });
-        } catch (Throwable $throwable) {
-            $this->loggingService->log(
-                LogLevel::WARNING,
-                "Could not clean original $fileName: {$throwable->getMessage()}"
-            );
-        }
+                $this->imageFileCleanupService->deleteFileIfExists($this->originalStoragePath . '/' . $fileName);
+            },
+        );
     }
 
     /**
      * Deletes the original after the variant rows have committed. The reference
      * recheck and unlink run in a separate BEGIN IMMEDIATE transaction, so a row
      * that appeared after the worker transaction keeps its original. Unlink
-     * failures are logged by deleteOriginalFile(); transaction failures are logged
-     * here and leave the original for the next worker pass.
+     * failures are logged by the shared cleanup helper; transaction failures
+     * are logged and leave the original for the next worker pass.
      */
     public function cleanupProcessedOriginal(string $fileName, string $checksum, string $extension): void
     {
-        if ($this->imageEntityService->isInTransaction()) {
-            // The row/variant changes are not yet committed in the outer transaction;
-            // a later pass cleans the original after that transaction commits.
-            $this->loggingService->log(
-                LogLevel::WARNING,
-                "Skipped post-processing original cleanup of $fileName because an outer transaction is open."
-            );
-            return;
-        }
-
-        try {
-            $this->imageEntityService->runInTransaction(function () use ($fileName, $checksum, $extension): void {
+        $this->imageFileCleanupService->runCleanup(
+            "Skipped post-processing original cleanup of $fileName because an outer transaction is open.",
+            "Could not clean original $fileName after processing",
+            function () use ($fileName, $checksum, $extension): void {
                 $currentEntities = $this->imageEntityService->findByOriginalChecksum($checksum, $extension);
                 if ($currentEntities !== [] && !$this->areAllFullyProcessed($currentEntities)) {
                     // A queued, unprocessed row can still be restored; keep the original.
                     return;
                 }
-                $this->deleteOriginalFile($fileName);
-            });
-        } catch (Throwable $throwable) {
-            $this->loggingService->log(
-                LogLevel::WARNING,
-                "Could not clean original $fileName after processing: {$throwable->getMessage()}"
-            );
-        }
+                $this->imageFileCleanupService->deleteFileIfExists($this->originalStoragePath . '/' . $fileName);
+            },
+        );
     }
 
     /** @param list<ImageEntity> $entities */
@@ -188,21 +162,5 @@ readonly class ImageOriginalCleanupService
             return null;
         }
         return ['checksum' => $matches[1], 'extension' => $matches[2]];
-    }
-
-    private function deleteOriginalFile(string $fileName): void
-    {
-        $originalPath = $this->originalStoragePath . '/' . $fileName;
-        try {
-            if (!$this->fileSystemAccessService->fileExists($originalPath)) {
-                return;
-            }
-            $this->fileSystemAccessService->deleteFile($originalPath);
-        } catch (Throwable $e) {
-            $this->loggingService->log(
-                LogLevel::WARNING,
-                "Could not delete original {$fileName}: {$e->getMessage()}"
-            );
-        }
     }
 }

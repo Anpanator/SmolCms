@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\Image;
 
-use InvalidArgumentException;
 use SmolCms\Data\Constant\ImageFileVariant;
 use SmolCms\Data\Constant\LogLevel;
+use SmolCms\Data\Image\ImageFileReference;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\File\FileSystemAccessService;
@@ -30,6 +30,7 @@ readonly class ImageVariantCleanupService
         private ImageEntityService $imageEntityService,
         private FileSystemAccessService $fileSystemAccessService,
         private LoggingService $loggingService,
+        private ImageFileCleanupService $imageFileCleanupService,
     ) {
     }
 
@@ -138,17 +139,10 @@ readonly class ImageVariantCleanupService
 
     private function deleteTemporaryVariant(string $path): void
     {
-        try {
-            if ($this->fileSystemAccessService->deleteFileIfExists($path)) {
-                $this->loggingService->log(
-                    LogLevel::WARNING,
-                    "Stale temporary image variant $path was left by an interrupted worker; deleting it."
-                );
-            }
-        } catch (Throwable $throwable) {
+        if ($this->imageFileCleanupService->deleteFileIfExists($path)) {
             $this->loggingService->log(
                 LogLevel::WARNING,
-                "Could not delete stale temporary image variant $path: {$throwable->getMessage()}"
+                "Stale temporary image variant $path was left by an interrupted worker; deleting it."
             );
         }
     }
@@ -158,56 +152,16 @@ readonly class ImageVariantCleanupService
         string $fileName,
         string $path,
     ): void {
-        if ($this->imageEntityService->isInTransaction()) {
-            // An outer transaction may still roll back a row change; a later
-            // worker pass retries after it commits, and a rollback stays consistent.
-            $this->loggingService->log(
-                LogLevel::WARNING,
-                "Skipped variant cleanup of $path because an outer transaction is open."
-            );
-            return;
-        }
-
-        try {
-            $this->imageEntityService->runInTransaction(function () use ($variant, $fileName, $path): void {
-                if ($this->hasVariantFilenameReference($variant, $fileName)) {
-                    return;
-                }
+        $this->imageFileCleanupService->deleteUnreferencedFiles(
+            [ImageFileReference::variant($variant, $fileName, $path)],
+            "Skipped variant cleanup of $path because an outer transaction is open.",
+            "Could not clean image variant $path",
+            function () use ($path): void {
                 $this->loggingService->log(
                     LogLevel::WARNING,
                     "Image variant $path has no matching database image; deleting the orphaned variant."
                 );
-                $this->deleteVariantFile($path);
-            });
-        } catch (Throwable $throwable) {
-            $this->loggingService->log(
-                LogLevel::WARNING,
-                "Could not clean image variant $path: {$throwable->getMessage()}"
-            );
-        }
-    }
-
-    private function hasVariantFilenameReference(ImageFileVariant $variant, string $fileName): bool
-    {
-        return match ($variant) {
-            ImageFileVariant::THUMB => $this->imageEntityService->hasThumbFilenameReference($fileName),
-            ImageFileVariant::SAMPLE => $this->imageEntityService->hasSampleFilenameReference($fileName),
-            ImageFileVariant::DOWNLOAD => $this->imageEntityService->hasDownloadFilenameReference($fileName),
-            ImageFileVariant::ORIGINAL => throw new InvalidArgumentException(
-                'Original files are referenced by checksum, not by variant filename.'
-            ),
-        };
-    }
-
-    private function deleteVariantFile(string $path): void
-    {
-        try {
-            $this->fileSystemAccessService->deleteFileIfExists($path);
-        } catch (Throwable $throwable) {
-            $this->loggingService->log(
-                LogLevel::WARNING,
-                "Could not delete image variant $path: {$throwable->getMessage()}"
-            );
-        }
+            },
+        );
     }
 }

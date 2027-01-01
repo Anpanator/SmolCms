@@ -4,8 +4,6 @@ declare(strict_types=1);
 namespace SmolCms\TestUtils\TestServices;
 
 use PDO;
-use SmolCms\Data\Constant\ImageFileVariant;
-use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\Core\CaseConverter;
 use SmolCms\Service\DB\EntityAttributeProcessor;
 use SmolCms\Service\DB\ImageEntityService;
@@ -37,13 +35,6 @@ readonly class CleanupRaceImageEntityService extends ImageEntityService
         if ($this->pdo->inTransaction()) {
             $this->hook->afterOriginalReferenceCheck();
         }
-        return $result;
-    }
-
-    public function hasOtherImageReference(ImageEntity $image, ImageFileVariant $variant): bool
-    {
-        $result = parent::hasOtherImageReference($image, $variant);
-        $this->hook->afterReferenceCheck();
         return $result;
     }
 

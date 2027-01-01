@@ -19,16 +19,6 @@ class CleanupRaceHookTest extends SimpleTestCase
             'afterDeleteCommit',
         );
         $this->assertOneShot(
-            $hook->setBeforeDeleteOriginal(...),
-            $hook->beforeDeleteOriginal(...),
-            'beforeDeleteOriginal',
-        );
-        $this->assertOneShot(
-            $hook->setAfterReferenceCheck(...),
-            $hook->afterReferenceCheck(...),
-            'afterReferenceCheck',
-        );
-        $this->assertOneShot(
             $hook->setAfterVariantReferenceCheck(...),
             $hook->afterVariantReferenceCheck(...),
             'afterVariantReferenceCheck',

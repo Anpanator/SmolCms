@@ -80,6 +80,7 @@ use SmolCms\Service\ShareLink\ShareLinkSignatureService;
 use SmolCms\Service\File\FileSystemAccessService;
 use SmolCms\Service\Image\AvifImageTypeDetector;
 use SmolCms\Service\Image\GdImageProcessor;
+use SmolCms\Service\Image\ImageFileCleanupService;
 use SmolCms\Service\Image\ImageOriginalCleanupService;
 use SmolCms\Service\Image\ImageProcessingService;
 use SmolCms\Service\Image\ImageProcessorFacade;
@@ -391,8 +392,8 @@ class CoreServiceConfiguration
                     ImageQueryService::class,
                     UserService::class,
                     LoggingService::class,
-                    FileSystemAccessService::class,
                     AuditLogService::class,
+                    ImageFileCleanupService::class,
                 ]
             ),
             new Service(

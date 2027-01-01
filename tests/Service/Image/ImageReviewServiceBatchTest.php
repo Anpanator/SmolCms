@@ -13,7 +13,7 @@ use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\UserService;
-use SmolCms\Service\File\FileSystemAccessService;
+use SmolCms\Service\Image\ImageFileCleanupService;
 use SmolCms\Service\Image\ImageQueryService;
 use SmolCms\Service\Image\ImageReviewService;
 use SmolCms\TestUtils\Attributes\Mock;
@@ -37,11 +37,11 @@ class ImageReviewServiceBatchTest extends SimpleTestCase
     #[StubAttribute(LoggingService::class)]
     private LoggingService|Stub $loggingService;
 
-    #[StubAttribute(FileSystemAccessService::class)]
-    private FileSystemAccessService|Stub $fileSystemAccessService;
-
     #[StubAttribute(AuditLogService::class)]
     private AuditLogService|Stub $auditLogService;
+
+    #[StubAttribute(ImageFileCleanupService::class)]
+    private ImageFileCleanupService|Stub $imageFileCleanupService;
 
     private ImageReviewService $imageReviewService;
 
@@ -53,8 +53,8 @@ class ImageReviewServiceBatchTest extends SimpleTestCase
             $this->imageQueryService,
             $this->userService,
             $this->loggingService,
-            $this->fileSystemAccessService,
             $this->auditLogService,
+            $this->imageFileCleanupService,
         );
     }
 
