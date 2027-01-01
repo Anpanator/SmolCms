@@ -31,9 +31,14 @@ All browser-supplied fields are bounded and decoded strictly:
   verify the signature over `authenticatorData || SHA-256(clientDataJSON)` with
   ECDSA P-256 DER (ES256) or RSA PKCS#1 v1.5 SHA-256 (RS256).
 
-Only the both-zero counter state (`stored=0` and `asserted=0`) skips comparison;
-otherwise the asserted sign counter must strictly exceed the stored counter,
-and equal or lower counters are rejected as replays or clones. Verification
+Only the both-zero counter state (`stored=0` and `asserted=0`) skips numeric
+comparison; otherwise the asserted sign counter must strictly exceed the stored
+counter, and equal or lower counters are rejected as replays or clones. Login
+and re-authentication challenges are claimed atomically against the exact
+persisted session payload before verification, and stale session writes cannot
+replace a claim. Each signed assertion is also single-use per credential.
+Zero-counter authenticators remain supported: a fresh assertion may perform a
+`0 → 0` update, but an identical assertion cannot be replayed. Verification
 failures raise a safe exception without key material, signatures, or raw client
 data.
 
@@ -57,9 +62,10 @@ registration, re-authentication challenge, and confirmation state.
 Completing registration verifies the response and session challenge, rejects a
 credential ID already registered to any user, and inserts the credential with
 `WEBAUTHN_CREDENTIAL_REGISTERED` in one transaction. Successful assertions
-verify ownership and sign-counter rules, update `sign_count` and
-`last_used_at`, and can join the caller's login transaction. Credential
-listings expose only ID, name, created and last-used times, and transports.
+verify ownership and sign-counter rules, claim the assertion and update
+`sign_count` and `last_used_at` in one transaction, and can join the caller's
+login transaction. Credential listings expose only ID, name, created and
+last-used times, and transports.
 Owner-scoped removal and administrator reset record
 `WEBAUTHN_CREDENTIAL_REMOVED` or `WEBAUTHN_CREDENTIAL_RESET` in the same
 transaction as the row changes.

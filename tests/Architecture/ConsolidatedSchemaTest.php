@@ -51,6 +51,8 @@ class ConsolidatedSchemaTest extends SimpleTestCase
             'user_blacklisted_tag',
             'user_tag_usage',
             'user_webauthn_credential',
+            'webauthn_assertion_claim',
+            'webauthn_challenge_claim',
         ], $tables);
         self::assertNotContains('article', $tables);
 
@@ -146,6 +148,8 @@ class ConsolidatedSchemaTest extends SimpleTestCase
             'user_blacklisted_tag',
             'user_tag_usage',
             'user_webauthn_credential',
+            'webauthn_assertion_claim',
+            'webauthn_challenge_claim',
         ] as $table) {
             $foreignKeys = $pdo->query('PRAGMA foreign_key_list("' . $table . '")')->fetchAll(PDO::FETCH_ASSOC);
             self::assertNotEmpty($foreignKeys, "Missing foreign keys on $table");

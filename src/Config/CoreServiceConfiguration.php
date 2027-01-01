@@ -184,6 +184,7 @@ class CoreServiceConfiguration
                     'schemeResolver' => RequestSchemeResolver::class,
                     'securityService' => SessionSecurityService::class,
                     'clock' => Clock::class,
+                    'sessionHandler' => SessionHandler::class,
                 ]
             ),
             new Service(

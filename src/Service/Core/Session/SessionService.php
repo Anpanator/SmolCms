@@ -66,6 +66,7 @@ class SessionService
         ?RequestSchemeResolver $schemeResolver = null,
         private ?SessionSecurityService $securityService = null,
         ?Clock $clock = null,
+        private ?SessionHandler $sessionHandler = null,
     )
     {
         $this->schemeResolver = $schemeResolver ?? new RequestSchemeResolver();
@@ -597,13 +598,20 @@ class SessionService
             $this->writeWebAuthnState($state);
             return null;
         }
-        $entry = $state[self::WEBAUTHN_LOGIN_CHALLENGE] ?? null;
-        unset($state[self::WEBAUTHN_LOGIN_CHALLENGE]);
-        $this->writeWebAuthnState($state);
-        if ($pending->userId !== $userId) {
+        $consumed = $this->consumeWebAuthnChallengeState(
+            $state,
+            self::WEBAUTHN_LOGIN_CHALLENGE,
+            'login',
+        );
+        if ($consumed === null || $pending->userId !== $userId) {
             return null;
         }
-        return $this->validateWebAuthnChallengeEntry($entry, $userId, null, $presentedChallenge);
+        return $this->validateWebAuthnChallengeEntry(
+            $consumed['entry'],
+            $userId,
+            null,
+            $presentedChallenge,
+        );
     }
 
     public function clearWebAuthnPendingLogin(): void
@@ -641,14 +649,12 @@ class SessionService
         #[SensitiveParameter] ?string $presentedChallenge = null,
     ): ?string {
         $state = $this->readWebAuthnState();
-        $entry = $state[self::WEBAUTHN_REAUTH] ?? null;
-        unset($state[self::WEBAUTHN_REAUTH]);
-        $this->writeWebAuthnState($state);
-        if (!$this->matchesAuthenticatedUser($userId)) {
+        $consumed = $this->consumeWebAuthnChallengeState($state, self::WEBAUTHN_REAUTH, 'reauth');
+        if ($consumed === null || !$this->matchesAuthenticatedUser($userId)) {
             return null;
         }
         return $this->validateWebAuthnChallengeEntry(
-            $entry,
+            $consumed['entry'],
             $userId,
             $this->currentSessionLogoutGeneration(),
             $presentedChallenge,
@@ -707,7 +713,7 @@ class SessionService
     /** Clears every pending WebAuthn challenge, login, and confirmation state. */
     public function clearWebAuthnState(): void
     {
-        unset($_SESSION[self::KEY_WEBAUTHN]);
+        $this->writeWebAuthnState([]);
     }
 
     private function ensureSessionActiveForWebAuthn(): void
@@ -772,11 +778,85 @@ class SessionService
     /** @param array<string, mixed> $state */
     private function writeWebAuthnState(array $state): void
     {
+        $this->setWebAuthnState($state);
+        $this->persistWebAuthnState();
+    }
+
+    /** @param array<string, mixed> $state */
+    private function setWebAuthnState(array $state): void
+    {
         if ($state === []) {
             unset($_SESSION[self::KEY_WEBAUTHN]);
             return;
         }
         $_SESSION[self::KEY_WEBAUTHN] = $state;
+    }
+
+    private function persistWebAuthnState(): void
+    {
+        if ($this->sessionHandler === null || session_status() !== PHP_SESSION_ACTIVE) {
+            return;
+        }
+        $data = session_encode();
+        if ($data === false) {
+            throw new InvalidStateException('Could not encode WebAuthn session state.');
+        }
+        $sessionId = session_id();
+        if ($sessionId !== '') {
+            $this->sessionHandler->writeWebAuthnState($sessionId, $data);
+        }
+    }
+
+    private function currentSessionData(): ?string
+    {
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            return null;
+        }
+        $data = session_encode();
+        return $data === false ? null : $data;
+    }
+
+    /**
+     * Removes one challenge locally and claims its exact persisted payload.
+     * The returned entry retains the checks performed by the caller.
+     *
+     * @param array<string, mixed> $state
+     * @return array{entry: array<string, mixed>, challenge: string}|null
+     */
+    private function consumeWebAuthnChallengeState(
+        array &$state,
+        string $key,
+        string $ceremony,
+    ): ?array {
+        if ($this->sessionHandler !== null && $this->sessionEntityService?->isInTransaction()) {
+            return null;
+        }
+        if ($this->sessionHandler === null && $this->sessionEntityService !== null) {
+            return null;
+        }
+        $entry = $state[$key] ?? null;
+        $previousData = $this->currentSessionData();
+        unset($state[$key]);
+        $this->setWebAuthnState($state);
+        $challenge = is_array($entry) ? ($entry['challenge'] ?? null) : null;
+        $expiresAt = is_array($entry) ? ($entry['expiresAt'] ?? null) : null;
+        if (!is_string($challenge) || $challenge === '' || !is_int($expiresAt)) {
+            $this->writeWebAuthnState($state);
+            return null;
+        }
+        if ($this->sessionHandler !== null) {
+            if ($previousData === null || !$this->sessionHandler->claimWebAuthnChallenge(
+                $challenge,
+                $ceremony,
+                $expiresAt,
+                $previousData,
+            )) {
+                return null;
+            }
+        } else {
+            $this->writeWebAuthnState($state);
+        }
+        return ['entry' => $entry, 'challenge' => $challenge];
     }
 
     private function validateWebAuthnChallengeEntry(

@@ -689,6 +689,104 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
         self::assertNotNull($stored->getLastUsedAt());
     }
 
+    public function testZeroCounterLoginAssertionCannotBeReplayed(): void
+    {
+        $user = $this->createUser('zero-login-replay');
+        $userId = IdTestUtils::requireId($user->getId());
+        $this->createRealCredential($user, 'zero-login-replay-key', 'ES256', 0, 'Zero Key', null);
+        $url = $this->loginUrl();
+        $options = $this->ceremonyService->beginLogin($url, $user, null);
+        $response = $this->assertionResponse(
+            $options['challenge'],
+            'zero-login-replay-key',
+            'ES256',
+            0,
+        );
+
+        $verification = $this->ceremonyService->verifyLoginAssertion(
+            $url,
+            $userId,
+            $response,
+            $options['challenge'],
+        );
+        self::assertSame(0, $verification->newSignCount);
+        $this->assertThrows(
+            WebAuthnCeremonyException::class,
+            fn() => $this->ceremonyService->verifyLoginAssertion(
+                $url,
+                $userId,
+                $response,
+                $options['challenge'],
+            ),
+        );
+
+        $stored = $this->credentialEntityService->findOneByCredentialIdHash(
+            hash('sha256', Base64Url::encode('zero-login-replay-key')),
+        );
+        self::assertNotNull($stored);
+        self::assertSame(0, $stored->getSignCount());
+        self::assertNotNull($stored->getLastUsedAt());
+        self::assertSame(1, (int)$this->pdo->query('SELECT COUNT(*) FROM webauthn_assertion_claim')->fetchColumn());
+    }
+
+    public function testZeroCounterReauthAssertionCannotBeReplayed(): void
+    {
+        $user = $this->createUser('zero-reauth-replay');
+        $userId = IdTestUtils::requireId($user->getId());
+        $this->createRealCredential($user, 'zero-reauth-replay-key', 'ES256', 0, 'Zero Key', null);
+        $this->signIn($user);
+        $url = $this->loginUrl();
+        $options = $this->ceremonyService->createReauthOptions($url, $user);
+        self::assertNotNull($options);
+        $response = $this->assertionResponse(
+            $options['challenge'],
+            'zero-reauth-replay-key',
+            'ES256',
+            0,
+        );
+
+        $verification = $this->ceremonyService->verifyReauthAssertion(
+            $url,
+            $userId,
+            $response,
+            $options['challenge'],
+        );
+        self::assertSame(0, $verification->newSignCount);
+        $this->assertThrows(
+            WebAuthnCeremonyException::class,
+            fn() => $this->ceremonyService->verifyReauthAssertion(
+                $url,
+                $userId,
+                $response,
+                $options['challenge'],
+            ),
+        );
+
+        $stored = $this->credentialEntityService->findOneByCredentialIdHash(
+            hash('sha256', Base64Url::encode('zero-reauth-replay-key')),
+        );
+        self::assertNotNull($stored);
+        self::assertSame(0, $stored->getSignCount());
+        self::assertSame(1, (int)$this->pdo->query('SELECT COUNT(*) FROM webauthn_assertion_claim')->fetchColumn());
+    }
+
+    public function testFreshZeroCounterAssertionsRemainValidAcrossChallenges(): void
+    {
+        $user = $this->createUser('zero-fresh-challenges');
+        $userId = IdTestUtils::requireId($user->getId());
+        $this->createRealCredential($user, 'zero-fresh-key', 'ES256', 0, 'Zero Key', null);
+        $url = $this->loginUrl();
+
+        foreach ([1, 2] as $attempt) {
+            $options = $this->ceremonyService->beginLogin($url, $user, null);
+            $response = $this->assertionResponse($options['challenge'], 'zero-fresh-key', 'ES256', 0);
+            $verification = $this->ceremonyService->verifyLoginAssertion($url, $userId, $response);
+            self::assertSame(0, $verification->newSignCount);
+        }
+
+        self::assertSame(2, (int)$this->pdo->query('SELECT COUNT(*) FROM webauthn_assertion_claim')->fetchColumn());
+    }
+
     public function testLoginAssertionRejectsCounterReplayOwnerMismatchAndUnknownCredential(): void
     {
         $owner = $this->createUser('assertion-owner');
@@ -779,12 +877,15 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
             1,
         );
 
+        $claimedChallenge = $this->sessionService->consumeWebAuthnLoginChallenge($userId);
+        self::assertSame($options['challenge'], $claimedChallenge);
         $verification = $this->userService->runInTransaction(function () use (
             $url,
             $userId,
             $response,
+            $claimedChallenge,
         ) {
-            $verification = $this->ceremonyService->verifyLoginAssertion($url, $userId, $response);
+            $verification = $this->ceremonyService->verifyLoginAssertion($url, $userId, $response, $claimedChallenge);
             $user = $this->userService->recordSuccessfulLogin($userId, '203.0.113.11');
             self::assertNotNull($user);
             return $verification;
@@ -810,6 +911,8 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
             'ES256',
             2,
         );
+        $rolledBackChallenge = $this->sessionService->consumeWebAuthnLoginChallenge($userId);
+        self::assertSame($options['challenge'], $rolledBackChallenge);
         $verifiedBeforeRollback = false;
         $rollbackException = null;
         try {
@@ -817,9 +920,10 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
                 $url,
                 $userId,
                 $rolledBackResponse,
+                $rolledBackChallenge,
                 &$verifiedBeforeRollback,
             ): void {
-                $this->ceremonyService->verifyLoginAssertion($url, $userId, $rolledBackResponse);
+                $this->ceremonyService->verifyLoginAssertion($url, $userId, $rolledBackResponse, $rolledBackChallenge);
                 $verifiedBeforeRollback = true;
                 throw new RuntimeException('rollback login');
             });

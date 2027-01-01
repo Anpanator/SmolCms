@@ -6,8 +6,11 @@ namespace SmolCms\Service\DB;
 
 use DateTimeInterface;
 use SmolCms\Data\Constant\DateTimeFormat;
+use SmolCms\Data\Persistence\WebAuthnAssertionClaimEntity;
 use SmolCms\Data\Persistence\WebAuthnCredentialEntity;
 use SmolCms\Exception\PersistenceException;
+use SmolCms\Exception\WebAuthnAssertionUpdateException;
+use Throwable;
 
 readonly class WebAuthnCredentialEntityService extends EntityService
 {
@@ -63,7 +66,10 @@ readonly class WebAuthnCredentialEntityService extends EntityService
 
     /**
      * Updates only the signature counter and last-used timestamp, provided the
-     * stored counter still matches the caller's expected value.
+     * stored counter still matches the caller's expected value. When an assertion
+     * hash is supplied, its single-use claim joins the same transaction. An
+     * unqualified zero-to-zero update is rejected; fresh zero-counter assertions
+     * must identify themselves with their hash.
      */
     public function updateSignCount(
         int $id,
@@ -71,31 +77,92 @@ readonly class WebAuthnCredentialEntityService extends EntityService
         int $expectedSignCount,
         int $newSignCount,
         DateTimeInterface $lastUsedAt,
+        ?string $assertionHash = null,
     ): bool {
-        return $this->withinTransaction(function () use (
-            $id,
-            $userId,
-            $expectedSignCount,
-            $newSignCount,
-            $lastUsedAt,
-        ): bool {
-            $criteria = new QueryCriteria();
-            $criteria->update(WebAuthnCredentialEntity::class)
-                ->updateFields(['sign_count', 'last_used_at'])
-                ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
-                ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
-                ->andWhereColumn('sign_count', QueryCriteria::OPERATOR_EQUALS, 'expected_sign_count')
-                ->withParameters([
-                    'id' => $id,
-                    'user_id' => $userId,
-                    'expected_sign_count' => $expectedSignCount,
-                    'sign_count' => $newSignCount,
-                    'last_used_at' => $lastUsedAt->format(DateTimeFormat::SQL),
-                ]);
+        if ($expectedSignCount === 0 && $newSignCount === 0 && $assertionHash === null) {
+            return false;
+        }
+        $ownsTransaction = !$this->pdo->inTransaction();
+        try {
+            return $this->withinTransaction(function () use (
+                $id,
+                $userId,
+                $expectedSignCount,
+                $newSignCount,
+                $lastUsedAt,
+                $assertionHash,
+            ): bool {
+                if ($assertionHash !== null && !$this->claimAssertion(
+                    $id,
+                    $userId,
+                    $assertionHash,
+                    $lastUsedAt,
+                )) {
+                    throw new WebAuthnAssertionUpdateException();
+                }
+                $criteria = new QueryCriteria();
+                $criteria->update(WebAuthnCredentialEntity::class)
+                    ->updateFields(['sign_count', 'last_used_at'])
+                    ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'id')
+                    ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
+                    ->andWhereColumn('sign_count', QueryCriteria::OPERATOR_EQUALS, 'expected_sign_count')
+                    ->withParameters([
+                        'id' => $id,
+                        'user_id' => $userId,
+                        'expected_sign_count' => $expectedSignCount,
+                        'sign_count' => $newSignCount,
+                        'last_used_at' => $lastUsedAt->format(DateTimeFormat::SQL),
+                    ]);
+                $statement = $this->prepare($criteria);
+                $statement->execute();
+                $updated = $statement->rowCount() > 0;
+                if (!$updated && $assertionHash !== null) {
+                    throw new WebAuthnAssertionUpdateException();
+                }
+                return $updated;
+            });
+        } catch (WebAuthnAssertionUpdateException $exception) {
+            if (!$ownsTransaction) {
+                throw $exception;
+            }
+            return false;
+        }
+    }
+
+    /**
+     * Claims a signed assertion once for its credential. The INSERT ... SELECT
+     * also rechecks credential ownership while the claim is being written.
+     */
+    public function claimAssertion(
+        int $credentialId,
+        int $userId,
+        string $assertionHash,
+        DateTimeInterface $claimedAt,
+    ): bool {
+        $criteria = new QueryCriteria();
+        $criteria->insertSelect(
+            WebAuthnAssertionClaimEntity::class,
+            ['credential_id', 'assertion_hash', 'claimed_at'],
+            WebAuthnCredentialEntity::class,
+        )
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'credential_id')
+            ->andWhereColumn('user_id', QueryCriteria::OPERATOR_EQUALS, 'user_id')
+            ->withParameters([
+                'credential_id' => $credentialId,
+                'assertion_hash' => $assertionHash,
+                'claimed_at' => $claimedAt->format(DateTimeFormat::SQL),
+                'user_id' => $userId,
+            ]);
+        try {
             $statement = $this->prepare($criteria);
             $statement->execute();
-            return $statement->rowCount() > 0;
-        });
+        } catch (Throwable $exception) {
+            if (SqlHelper::isUniqueConstraintViolation($exception)) {
+                return false;
+            }
+            throw $exception;
+        }
+        return $statement->rowCount() === 1;
     }
 
     public function deleteByIdAndUserId(int $id, int $userId): bool

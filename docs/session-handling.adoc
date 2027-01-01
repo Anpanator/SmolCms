@@ -13,7 +13,9 @@ and issues a pre-authentication token for anonymous sessions. Logout destroys
 the stored session and advances the user's logout generation so an overlapping
 request cannot recreate it. Session writes are existence-checked updates; an
 unchanged session is not rewritten, and activity timestamps refresh at most
-once every five minutes. Garbage collection allows for that lag.
+once every five minutes. WebAuthn state writes use compare-and-swap updates so
+a stale ceremony request cannot replace a newer challenge or consumed claim.
+Garbage collection allows for that lag.
 
 Each request with a valid session reloads the user's current role and display
 name from the database. The snapshot is written back only when the role or

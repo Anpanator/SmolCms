@@ -260,6 +260,90 @@ class WebAuthnCredentialEntityServiceTest extends FunctionalTestCase
         self::assertSame('2026-12-30 14:00:00', $sameCounter->getLastUsedAt()?->format(DateTimeFormat::SQL));
     }
 
+    public function testNonzeroCounterRaceRollsBackTheLosingAssertionClaim(): void
+    {
+        $owner = $this->createCredentialUser('counter-race-owner');
+        $ownerId = IdTestUtils::requireId($owner->getId());
+        $credential = $this->createWebAuthnCredentialFixture(
+            userId: $ownerId,
+            credentialId: 'counter-race-credential',
+            signCount: 4,
+        );
+        $credentialId = IdTestUtils::requireId($credential->getId());
+
+        self::assertTrue($this->credentialService->updateSignCount(
+            $credentialId,
+            $ownerId,
+            4,
+            5,
+            new DateTime('2026-12-30 12:00:00'),
+            'assertion-winner',
+        ));
+        self::assertFalse($this->credentialService->updateSignCount(
+            $credentialId,
+            $ownerId,
+            4,
+            6,
+            new DateTime('2026-12-30 12:01:00'),
+            'assertion-loser',
+        ));
+
+        $stored = $this->credentialService->findOneByIdAndUserId($credentialId, $ownerId);
+        self::assertNotNull($stored);
+        self::assertSame(5, $stored->getSignCount());
+        self::assertSame(1, (int)$this->pdo->query('SELECT COUNT(*) FROM webauthn_assertion_claim')->fetchColumn());
+        self::assertSame(
+            'assertion-winner',
+            $this->pdo->query('SELECT assertion_hash FROM webauthn_assertion_claim')->fetchColumn(),
+        );
+    }
+
+    public function testZeroToZeroUpdateRequiresASingleUseAssertionHash(): void
+    {
+        $owner = $this->createCredentialUser('zero-update-owner');
+        $ownerId = IdTestUtils::requireId($owner->getId());
+        $credential = $this->createWebAuthnCredentialFixture(
+            userId: $ownerId,
+            credentialId: 'zero-update-credential',
+            signCount: 0,
+        );
+        $credentialId = IdTestUtils::requireId($credential->getId());
+        $claimedAt = new DateTime('2026-12-30 12:00:00');
+
+        self::assertFalse($this->credentialService->updateSignCount(
+            $credentialId,
+            $ownerId,
+            0,
+            0,
+            $claimedAt,
+        ));
+        self::assertTrue($this->credentialService->updateSignCount(
+            $credentialId,
+            $ownerId,
+            0,
+            0,
+            $claimedAt,
+            'assertion-one',
+        ));
+        self::assertFalse($this->credentialService->updateSignCount(
+            $credentialId,
+            $ownerId,
+            0,
+            0,
+            $claimedAt,
+            'assertion-one',
+        ));
+        self::assertTrue($this->credentialService->updateSignCount(
+            $credentialId,
+            $ownerId,
+            0,
+            0,
+            $claimedAt,
+            'assertion-two',
+        ));
+        self::assertSame(2, (int)$this->pdo->query('SELECT COUNT(*) FROM webauthn_assertion_claim')->fetchColumn());
+    }
+
     public function testDeleteByIdAndUserIdAndDeleteAllByUserId(): void
     {
         $owner = $this->createCredentialUser('delete-owner');

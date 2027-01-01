@@ -39,7 +39,15 @@ class SessionHandlerConcurrencyTest extends SimpleTestCase
     public static function setUpBeforeClass(): void
     {
         parent::setUpBeforeClass();
-        $databaseFile = tempnam(sys_get_temp_dir(), 'smolcms-session-cas-');
+        $home = getenv('HOME');
+        if (!is_string($home) || $home === '') {
+            self::fail('HOME must be set for the isolated session database.');
+        }
+        $scratchDirectory = $home . '/tmp';
+        if (!is_dir($scratchDirectory)) {
+            mkdir($scratchDirectory, 0777, true);
+        }
+        $databaseFile = tempnam($scratchDirectory, 'smolcms-session-cas-');
         if ($databaseFile === false) {
             self::fail('Could not create a temporary database file.');
         }
@@ -209,6 +217,64 @@ class SessionHandlerConcurrencyTest extends SimpleTestCase
         $session = $this->firstEntityService->findOneBySessionId($sessionId);
         self::assertNotNull($session);
         self::assertSame('second-change', $session->getData());
+    }
+
+    public function testWebAuthnChallengeClaimsRejectCompetingAndStaleWrites(): void
+    {
+        foreach (['login', 'reauth'] as $ceremony) {
+            $sessionId = 'cas-webauthn-' . $ceremony;
+            $originalData = 'original-' . $ceremony;
+            $claimedData = 'claimed-' . $ceremony;
+            $this->seedSession($sessionId, $originalData, new DateTime());
+            self::assertTrue($this->firstHandler->validateId($sessionId));
+            $session = $this->firstEntityService->findOneBySessionId($sessionId);
+            self::assertNotNull($session);
+            $rowId = $session->getId();
+            self::assertNotNull($rowId);
+            $challengeHash = hash('sha256', $ceremony . '-challenge');
+            $claimedAt = new DateTime();
+
+            self::assertTrue($this->firstEntityService->claimWebAuthnChallenge(
+                $sessionId,
+                $rowId,
+                $originalData,
+                $claimedData,
+                $challengeHash,
+                $ceremony,
+                time() + 300,
+                $claimedAt,
+            ));
+            self::assertFalse($this->secondEntityService->claimWebAuthnChallenge(
+                $sessionId,
+                $rowId,
+                $originalData,
+                'stale-' . $ceremony,
+                $challengeHash,
+                $ceremony,
+                time() + 300,
+                $claimedAt,
+            ));
+            self::assertFalse($this->secondEntityService->claimWebAuthnChallenge(
+                $sessionId,
+                $rowId,
+                $claimedData,
+                'duplicate-' . $ceremony,
+                $challengeHash,
+                $ceremony,
+                time() + 300,
+                $claimedAt,
+            ));
+
+            self::assertTrue($this->firstHandler->writeWebAuthnState($sessionId, 'stale-write-' . $ceremony));
+            $stored = $this->secondEntityService->findOneBySessionId($sessionId);
+            self::assertNotNull($stored);
+            self::assertSame($claimedData, $stored->getData());
+            $statement = $this->firstConnection->prepare(
+                'SELECT COUNT(*) FROM webauthn_challenge_claim WHERE session_row_id = :row_id',
+            );
+            $statement->execute(['row_id' => $rowId]);
+            self::assertSame(1, (int)$statement->fetchColumn());
+        }
     }
 
     public function testNewAndExistingWritesOnAFileBackedConnection(): void

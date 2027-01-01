@@ -108,12 +108,17 @@ readonly class WebAuthnLoginService
         }
 
         try {
+            $challenge = $this->sessionService->consumeWebAuthnLoginChallenge($pending->userId);
+            if ($challenge === null) {
+                throw new WebAuthnCeremonyException('WebAuthn login challenge is missing or expired.');
+            }
             $user = $this->userService->runInTransaction(function () use (
                 $url,
                 $pending,
                 $assertion,
+                $challenge,
             ): UserEntity {
-                $this->ceremonyService->verifyLoginAssertion($url, $pending->userId, $assertion);
+                $this->ceremonyService->verifyLoginAssertion($url, $pending->userId, $assertion, $challenge);
                 $loggedInUser = $this->userService->recordSuccessfulLogin(
                     $pending->userId,
                     $pending->clientAddress,

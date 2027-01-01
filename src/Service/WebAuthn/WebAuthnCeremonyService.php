@@ -11,6 +11,7 @@ use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Persistence\WebAuthnCredentialEntity;
 use SmolCms\Exception\InvalidStateException;
+use SmolCms\Exception\WebAuthnAssertionUpdateException;
 use SmolCms\Service\Core\AllowedHosts;
 use SmolCms\Service\Core\Clock;
 use SmolCms\Service\Core\Session\SessionService;
@@ -244,9 +245,13 @@ readonly class WebAuthnCeremonyService
         Url $url,
         int $userId,
         #[SensitiveParameter] AssertionResponse $response,
+        #[SensitiveParameter] ?string $claimedChallenge = null,
     ): WebAuthnAssertionVerification {
+        if ($claimedChallenge === null && $this->credentialEntityService->isInTransaction()) {
+            throw new WebAuthnCeremonyException('WebAuthn login challenge must be claimed before verification.');
+        }
         $relyingParty = $this->deriveRelyingParty($url);
-        $challenge = $this->sessionService->consumeWebAuthnLoginChallenge($userId);
+        $challenge = $claimedChallenge ?? $this->sessionService->consumeWebAuthnLoginChallenge($userId);
         if ($challenge === null) {
             throw new WebAuthnCeremonyException('WebAuthn login challenge is missing or expired.');
         }
@@ -258,9 +263,13 @@ readonly class WebAuthnCeremonyService
         Url $url,
         int $userId,
         #[SensitiveParameter] AssertionResponse $response,
+        #[SensitiveParameter] ?string $claimedChallenge = null,
     ): WebAuthnAssertionVerification {
+        if ($claimedChallenge === null && $this->credentialEntityService->isInTransaction()) {
+            throw new WebAuthnCeremonyException('WebAuthn re-authentication challenge must be claimed before verification.');
+        }
         $relyingParty = $this->deriveRelyingParty($url);
-        $challenge = $this->sessionService->consumeWebAuthnReauthChallenge($userId);
+        $challenge = $claimedChallenge ?? $this->sessionService->consumeWebAuthnReauthChallenge($userId);
         if ($challenge === null) {
             throw new WebAuthnCeremonyException('WebAuthn re-authentication challenge is missing or expired.');
         }
@@ -379,26 +388,51 @@ readonly class WebAuthnCeremonyService
 
         $credentialId = $credential->getId()
             ?? throw new InvalidStateException('Stored WebAuthn credential has no ID.');
-        $lastUsedAt = $this->clock->now();
-        $updated = $this->credentialEntityService->updateSignCount(
+        $assertionHash = self::assertionHash($response);
+
+        return $this->credentialEntityService->runInTransaction(function () use (
+            $credential,
             $credentialId,
             $userId,
-            $credential->getSignCount(),
-            $result->newSignCount,
-            $lastUsedAt,
-        );
-        if (!$updated) {
-            throw new WebAuthnCeremonyException('WebAuthn credential counter changed during verification.');
-        }
-        $credential->setSignCount($result->newSignCount);
-        $credential->setLastUsedAt($lastUsedAt);
+            $result,
+            $assertionHash,
+        ): WebAuthnAssertionVerification {
+            $lastUsedAt = $this->clock->now();
+            try {
+                $updated = $this->credentialEntityService->updateSignCount(
+                    $credentialId,
+                    $userId,
+                    $credential->getSignCount(),
+                    $result->newSignCount,
+                    $lastUsedAt,
+                    $assertionHash,
+                );
+            } catch (WebAuthnAssertionUpdateException) {
+                $updated = false;
+            }
+            if (!$updated) {
+                throw new WebAuthnCeremonyException('WebAuthn assertion replay or counter change detected.');
+            }
+            $credential->setSignCount($result->newSignCount);
+            $credential->setLastUsedAt($lastUsedAt);
 
-        return new WebAuthnAssertionVerification(
-            credential: $credential,
-            newSignCount: $result->newSignCount,
-            userVerified: $result->userVerified,
-            lastUsedAt: $lastUsedAt,
-        );
+            return new WebAuthnAssertionVerification(
+                credential: $credential,
+                newSignCount: $result->newSignCount,
+                userVerified: $result->userVerified,
+                lastUsedAt: $lastUsedAt,
+            );
+        });
+    }
+
+    private static function assertionHash(#[SensitiveParameter] AssertionResponse $response): string
+    {
+        return hash('sha256', implode("\0", [
+            $response->credentialId,
+            $response->clientDataJson,
+            $response->authenticatorData,
+            $response->signature,
+        ]));
     }
 
     /**

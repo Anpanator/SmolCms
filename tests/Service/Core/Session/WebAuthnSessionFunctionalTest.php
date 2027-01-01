@@ -10,8 +10,10 @@ use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
+use SmolCms\Service\Core\Session\SessionHandler;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\SessionEntityService;
+use SmolCms\Service\Validation\Validator;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
@@ -26,6 +28,9 @@ class WebAuthnSessionFunctionalTest extends FunctionalTestCase
 
     #[Autowire]
     private SessionEntityService $sessionEntityService;
+
+    #[Autowire]
+    private Validator $validator;
 
     public static function tearDownAfterClass(): void
     {
@@ -174,6 +179,59 @@ class WebAuthnSessionFunctionalTest extends FunctionalTestCase
         self::assertSame(HttpStatus::OK, $response->getStatus());
         $body = json_decode((string)$response->getContent(), true, JSON_THROW_ON_ERROR);
         self::assertNull($body['user']);
+    }
+
+    public function testOverlappingLoginChallengeClaimRejectsSecondRequest(): void
+    {
+        $user = $this->createSessionUser('overlapping-login');
+        $userId = IdTestUtils::requireId($user->getId());
+        $challenge = $this->sessionService->beginWebAuthnLogin(
+            $userId,
+            $user->getLoginName(),
+            '203.0.113.30',
+        );
+        $sessionId = session_id();
+        $originalState = $_SESSION;
+        $secondService = $this->independentSessionService($sessionId);
+
+        $_SESSION = $originalState;
+        self::assertSame($challenge, $this->sessionService->consumeWebAuthnLoginChallenge($userId));
+        $_SESSION = $originalState;
+        self::assertNull($secondService->consumeWebAuthnLoginChallenge($userId));
+
+        $stored = $this->sessionEntityService->findOneBySessionId($sessionId);
+        self::assertNotNull($stored);
+        self::assertStringNotContainsString($challenge, $stored->getData());
+    }
+
+    public function testOverlappingReauthChallengeClaimRejectsSecondRequest(): void
+    {
+        $user = $this->createSessionUser('overlapping-reauth');
+        $userId = IdTestUtils::requireId($user->getId());
+        $this->signIn($user);
+        $challenge = $this->sessionService->beginWebAuthnReauth($userId);
+        $sessionId = session_id();
+        $originalState = $_SESSION;
+        $secondService = $this->independentSessionService($sessionId);
+
+        $_SESSION = $originalState;
+        self::assertSame($challenge, $this->sessionService->consumeWebAuthnReauthChallenge($userId));
+        $_SESSION = $originalState;
+        self::assertNull($secondService->consumeWebAuthnReauthChallenge($userId));
+
+        $stored = $this->sessionEntityService->findOneBySessionId($sessionId);
+        self::assertNotNull($stored);
+        self::assertStringNotContainsString($challenge, $stored->getData());
+    }
+
+    private function independentSessionService(string $sessionId): SessionService
+    {
+        $handler = new SessionHandler($this->sessionEntityService, $this->validator);
+        self::assertTrue($handler->validateId($sessionId));
+        return new SessionService(
+            sessionEntityService: $this->sessionEntityService,
+            sessionHandler: $handler,
+        );
     }
 
     private function createSessionUser(string $suffix): UserEntity

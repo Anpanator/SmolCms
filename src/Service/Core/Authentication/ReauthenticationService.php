@@ -97,7 +97,11 @@ final readonly class ReauthenticationService
                 return ReauthenticationResult::invalid();
             }
             try {
-                $this->ceremonyService->verifyReauthAssertion($url, $userId, $assertion);
+                $challenge = $this->sessionService->consumeWebAuthnReauthChallenge($userId);
+                if ($challenge === null) {
+                    throw new WebAuthnCeremonyException('WebAuthn re-authentication challenge is missing or expired.');
+                }
+                $this->ceremonyService->verifyReauthAssertion($url, $userId, $assertion, $challenge);
             } catch (WebAuthnCeremonyException|WebAuthnValidationException) {
                 $this->clearChallengeAndRecordFailure($rateLimitKeys, $userId, $clientAddress);
                 return ReauthenticationResult::invalid();

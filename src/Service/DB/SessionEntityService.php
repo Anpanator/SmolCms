@@ -4,10 +4,14 @@ declare(strict_types=1);
 namespace SmolCms\Service\DB;
 
 use DateTime;
+use DateTimeInterface;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Persistence\SessionEntity;
 use SmolCms\Data\Persistence\UserLogoutEntity;
+use SmolCms\Data\Persistence\WebAuthnChallengeClaimEntity;
+use SmolCms\Exception\WebAuthnChallengeClaimException;
+use Throwable;
 
 use function preg_match;
 use function preg_quote;
@@ -138,6 +142,90 @@ readonly class SessionEntityService extends EntityService
         });
     }
 
+    /**
+     * Claims one pending WebAuthn challenge and removes it from the persisted
+     * session payload in the same transaction. The expected payload and row ID
+     * make a stale request lose the claim instead of overwriting a newer state.
+     */
+    public function claimWebAuthnChallenge(
+        string $sessionId,
+        int $sessionRowId,
+        string $expectedData,
+        string $newData,
+        string $challengeHash,
+        string $ceremony,
+        int $expiresAt,
+        DateTimeInterface $claimedAt,
+    ): bool {
+        $formattedClaimedAt = $claimedAt->format(DateTimeFormat::SQL);
+        try {
+            return $this->withinTransaction(function () use (
+                $sessionId,
+                $sessionRowId,
+                $expectedData,
+                $newData,
+                $challengeHash,
+                $ceremony,
+                $expiresAt,
+                $formattedClaimedAt,
+            ): bool {
+                $insert = new QueryCriteria();
+                $insert->insertSelect(
+                    WebAuthnChallengeClaimEntity::class,
+                    ['session_row_id', 'challenge_hash', 'ceremony', 'expires_at', 'claimed_at'],
+                    SessionEntity::class,
+                )
+                    ->andWhereColumn('session_id', QueryCriteria::OPERATOR_EQUALS, 'session_id')
+                    ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'expected_session_row_id')
+                    ->andWhereColumn('data', QueryCriteria::OPERATOR_EQUALS, 'expected_data')
+                    ->withParameters([
+                        'session_row_id' => $sessionRowId,
+                        'challenge_hash' => $challengeHash,
+                        'ceremony' => $ceremony,
+                        'expires_at' => $expiresAt,
+                        'claimed_at' => $formattedClaimedAt,
+                        'session_id' => $sessionId,
+                        'expected_session_row_id' => $sessionRowId,
+                        'expected_data' => $expectedData,
+                    ]);
+                try {
+                    $statement = $this->prepare($insert);
+                    $statement->execute();
+                } catch (Throwable $exception) {
+                    if (SqlHelper::isUniqueConstraintViolation($exception)) {
+                        throw new WebAuthnChallengeClaimException();
+                    }
+                    throw $exception;
+                }
+                if ($statement->rowCount() !== 1) {
+                    throw new WebAuthnChallengeClaimException();
+                }
+
+                $update = new QueryCriteria();
+                $update->update(SessionEntity::class)
+                    ->updateFields(['data', 'created'])
+                    ->andWhereColumn('session_id', QueryCriteria::OPERATOR_EQUALS, 'session_id')
+                    ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'expected_session_row_id')
+                    ->andWhereColumn('data', QueryCriteria::OPERATOR_EQUALS, 'expected_data')
+                    ->withParameters([
+                        'data' => $newData,
+                        'created' => $formattedClaimedAt,
+                        'session_id' => $sessionId,
+                        'expected_session_row_id' => $sessionRowId,
+                        'expected_data' => $expectedData,
+                    ]);
+                $statement = $this->prepare($update);
+                $statement->execute();
+                if ($statement->rowCount() !== 1) {
+                    throw new WebAuthnChallengeClaimException();
+                }
+                return true;
+            });
+        } catch (WebAuthnChallengeClaimException) {
+            return false;
+        }
+    }
+
     private static function sessionUserId(string $data): ?int
     {
         $class = preg_quote(SessionUserData::class, '/');
@@ -198,6 +286,32 @@ readonly class SessionEntityService extends EntityService
         $statement = $this->prepare($qc);
         $statement->execute();
 
+        return $statement->rowCount() > 0;
+    }
+
+    /** Conditional counterpart used by WebAuthn state writes. */
+    public function updateBySessionIdAndData(
+        string $sessionId,
+        string $data,
+        DateTime $created,
+        string $expectedData,
+        int $expectedRowId,
+    ): bool {
+        $criteria = new QueryCriteria();
+        $criteria->update(SessionEntity::class)
+            ->updateFields(['data', 'created'])
+            ->andWhereColumn('session_id', QueryCriteria::OPERATOR_EQUALS, 'session_id')
+            ->andWhereColumn('id', QueryCriteria::OPERATOR_EQUALS, 'expected_row_id')
+            ->andWhereColumn('data', QueryCriteria::OPERATOR_EQUALS, 'expected_data')
+            ->withParameters([
+                'data' => $data,
+                'created' => $created->format(DateTimeFormat::SQL),
+                'session_id' => $sessionId,
+                'expected_row_id' => $expectedRowId,
+                'expected_data' => $expectedData,
+            ]);
+        $statement = $this->prepare($criteria);
+        $statement->execute();
         return $statement->rowCount() > 0;
     }
 

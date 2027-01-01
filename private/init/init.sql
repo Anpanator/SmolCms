@@ -6508,3 +6508,25 @@ CREATE TABLE user_webauthn_credential
     CONSTRAINT fk_user_webauthn_credential_user FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE,
     KEY idx_user_webauthn_credential_user (user_id)
 ) ENGINE = InnoDB;
+
+CREATE TABLE webauthn_challenge_claim
+(
+    id             INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    session_row_id INT UNSIGNED NOT NULL,
+    challenge_hash CHAR(64) NOT NULL,
+    ceremony       VARCHAR(16) NOT NULL CHECK (ceremony IN ('login', 'reauth')),
+    expires_at     INT NOT NULL,
+    claimed_at     DATETIME NOT NULL,
+    CONSTRAINT fk_webauthn_challenge_claim_session FOREIGN KEY (session_row_id) REFERENCES session (id) ON DELETE CASCADE,
+    UNIQUE KEY uniq_webauthn_challenge_claim_session (session_row_id, challenge_hash)
+) ENGINE = InnoDB;
+
+CREATE TABLE webauthn_assertion_claim
+(
+    id             INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    credential_id  INT UNSIGNED NOT NULL,
+    assertion_hash CHAR(64) NOT NULL,
+    claimed_at     DATETIME NOT NULL,
+    CONSTRAINT fk_webauthn_assertion_claim_credential FOREIGN KEY (credential_id) REFERENCES user_webauthn_credential (id) ON DELETE CASCADE,
+    UNIQUE KEY uniq_webauthn_assertion_claim_credential (credential_id, assertion_hash)
+) ENGINE = InnoDB;

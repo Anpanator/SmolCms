@@ -21,9 +21,9 @@ use SmolCms\Service\Validation\Validator;
  * silent discard, not an insert; only a genuinely new identifier created by
  * login or rotation is inserted. Fresh authenticated inserts use a
  * generation-conditioned SQL statement, and an invalidated request discards all
- * later writes. No
- * cross-request lock is held, so concurrent writers for a live row use
- * last-write-wins semantics.
+ * later writes. Ordinary concurrent writers for a live row use last-write-wins
+ * semantics; WebAuthn state writes and claims instead use compare-and-swap
+ * updates so stale ceremony writes are discarded.
  *
  * The row found by validateId() is cached for read(), so a resumed request
  * performs one session lookup instead of separate existence and data reads.
@@ -37,6 +37,7 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface, Ses
 
     private ?string $cachedSessionId = null;
     private ?SessionEntity $cachedSession = null;
+    private bool $webAuthnWriteInProgress = false;
 
     /** @var array<string, true> Sessions known to be deleted; their writes must not re-insert. */
     private array $discardedSessionIds = [];
@@ -139,7 +140,26 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface, Ses
             throw new RuntimeException("Invalid Session: {$validationResult->getMessagesAsString()}");
         }
         if ($cached !== null) {
-            if (!$this->sessionEntityService->updateBySessionId($id, $data, $created)) {
+            $rowId = $cached->getId();
+            if ($this->webAuthnWriteInProgress && $rowId === null) {
+                $persisted = $this->sessionEntityService->findOneBySessionId($id);
+                $rowId = $persisted?->getId();
+                if ($rowId === null) {
+                    $this->discardWrite($id);
+                    return true;
+                }
+                $cached->setId($rowId);
+            }
+            $updated = $this->webAuthnWriteInProgress
+                ? $this->sessionEntityService->updateBySessionIdAndData(
+                    $id,
+                    $data,
+                    $created,
+                    $cached->getData(),
+                    $rowId,
+                )
+                : $this->sessionEntityService->updateBySessionId($id, $data, $created);
+            if (!$updated) {
                 $this->discardWrite($id);
                 return true;
             }
@@ -167,9 +187,71 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface, Ses
                 return true;
             }
         }
+        if ($this->webAuthnWriteInProgress && $session->getId() === null) {
+            $persisted = $this->sessionEntityService->findOneBySessionId($id);
+            if ($persisted === null) {
+                $this->discardWrite($id);
+                return true;
+            }
+            $session->setId($persisted->getId());
+        }
         $this->cachedSessionId = $id;
         $this->cachedSession = $session;
 
+        return true;
+    }
+
+    /** Persists WebAuthn state with a compare-and-swap update for existing rows. */
+    public function writeWebAuthnState(string $id, string $data): bool
+    {
+        $this->webAuthnWriteInProgress = true;
+        try {
+            return $this->write($id, $data);
+        } finally {
+            $this->webAuthnWriteInProgress = false;
+        }
+    }
+
+    /**
+     * Atomically claims the challenge represented by the current session
+     * payload. The expected payload must still be the handler's cached row.
+     */
+    public function claimWebAuthnChallenge(
+        string $challenge,
+        string $ceremony,
+        int $expiresAt,
+        string $expectedData,
+    ): bool {
+        $id = session_id();
+        $cached = $this->cachedSessionId === $id ? $this->cachedSession : null;
+        $rowId = $cached?->getId();
+        if ($id === '' || $cached === null || $rowId === null || $cached->getData() !== $expectedData) {
+            if ($id !== '') {
+                $this->discardWrite($id);
+            }
+            return false;
+        }
+        $newData = session_encode();
+        if ($newData === false) {
+            throw new RuntimeException('Could not encode the WebAuthn session claim.');
+        }
+        $claimedAt = new DateTime();
+        $claimed = $this->sessionEntityService->claimWebAuthnChallenge(
+            $id,
+            $rowId,
+            $expectedData,
+            $newData,
+            hash('sha256', $challenge),
+            $ceremony,
+            $expiresAt,
+            $claimedAt,
+        );
+        if (!$claimed) {
+            $this->discardWrite($id);
+            return false;
+        }
+        $cached->setData($newData);
+        $cached->setCreated($claimedAt);
         return true;
     }
 

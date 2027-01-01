@@ -21,6 +21,7 @@ use SmolCms\Service\Core\DeployedCommitHash;
 use SmolCms\Service\Core\RequestSchemeResolver;
 use SmolCms\Service\Core\Router;
 use SmolCms\Service\Core\ServiceBuilder;
+use SmolCms\Service\Core\Session\SessionHandler;
 use SmolCms\Service\Core\Session\SessionSecurityService;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\Core\Startup\CheckClientVersionStartupAction;
@@ -174,6 +175,7 @@ class ServiceBuilderIntegrationTest extends SimpleTestCase
                 'schemeResolver' => RequestSchemeResolver::class,
                 'securityService' => SessionSecurityService::class,
                 'clock' => Clock::class,
+                'sessionHandler' => SessionHandler::class,
             ],
             $sessionService->getParameters(),
         );

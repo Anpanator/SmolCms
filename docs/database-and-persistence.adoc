@@ -90,9 +90,10 @@ times, and a signature counter. Multiple named credentials can belong to one
 user, while a credential cannot be registered to two users; duplicate
 registration races resolve as conflicts. Successful assertions update the
 signature counter and last-used time; the counter update is conditional on the
-previously stored count so concurrent assertions cannot lose updates. Fresh
-databases include the credential table, and existing databases receive it from
-the forward migration in `private/sql` when `--migrations` runs; see
+previously stored count so concurrent assertions cannot lose updates. Single-use
+challenge and assertion records prevent replay and cascade with their session or
+credential. Fresh databases include these tables, and existing databases receive
+them from the forward migration in `private/sql` when `--migrations` runs; see
 <<_cli_commands>>.
 
 === QueryCriteria
