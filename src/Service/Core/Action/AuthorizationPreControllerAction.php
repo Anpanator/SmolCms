@@ -49,58 +49,7 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
         // Refresh the session role snapshot on every request, including handlers that
         // do not require authentication. Otherwise a demoted role would remain usable
         // on the public image list/detail/neighbor/sample routes.
-        $sessionUserData = $this->sessionAuthenticationService->resolve();
-        $sessionUser = null;
-        if ($sessionUserData !== null) {
-            $sessionUser = $this->userService->findOneById($sessionUserData->id);
-            if ($sessionUser === null || !UserState::isActive($sessionUser->getState())) {
-                // The account behind this session was deleted or disabled.
-                // Drop the server-side session and continue as anonymous so the
-                // client can still reach /api/session, log in, or log out.
-                // Protected handlers fall through to the usual 401 below.
-                $this->sessionService->destroySession();
-                $sessionUserData = null;
-                $sessionUser = null;
-            } elseif (!$this->sessionService->isSessionSecurityContextValid(fresh: true)) {
-                // Logout may have advanced the generation after session resume
-                // but before authorization. Do not use the stale snapshot.
-                $this->sessionService->destroySession();
-                $sessionUserData = null;
-                $sessionUser = null;
-            } else {
-                $currentUserData = new SessionUserData(
-                    $sessionUserData->id,
-                    $sessionUser->getDisplayName(),
-                    $sessionUser->getAccessLevel(),
-                );
-                $snapshotChanged = $sessionUserData->displayName !== $currentUserData->displayName
-                    || $sessionUserData->accessLevel !== $currentUserData->accessLevel;
-                $securityValid = true;
-                if ($snapshotChanged) {
-                    $rotationAttempted = $sessionUserData->accessLevel !== $currentUserData->accessLevel;
-                    if ($rotationAttempted) {
-                        $this->sessionService->regenerateId(
-                            rotateCsrfToken: false,
-                            freshSecurityCheck: false,
-                        );
-                    }
-                    $securityValid = $this->sessionService->isSessionSecurityContextValid();
-                    if ($securityValid) {
-                        // Writing an unchanged snapshot would mark the session as
-                        // modified and make PHP rewrite the row on every request.
-                        $this->sessionService->setUserData($currentUserData);
-                    }
-                }
-                if (!$securityValid) {
-                    $this->sessionService->destroySession();
-                    $sessionUserData = null;
-                    $sessionUser = null;
-                } else {
-                    $sessionUserData = $currentUserData;
-                    $this->requestIdentityService->setSessionUser($currentUserData, $sessionUser);
-                }
-            }
-        }
+        [$sessionUserData, $sessionUser] = $this->resolveSessionIdentity();
 
         if ($authenticated === null) {
             return null;
@@ -127,17 +76,13 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
         }
 
         if ($authenticatedViaApi) {
-            $sessionUser = $this->userService->findOneById($userData->id);
-            if ($sessionUser === null || !UserState::isActive($sessionUser->getState())) {
+            $apiIdentity = $this->resolveApiIdentity($userData);
+            if ($apiIdentity === null) {
                 // An orphaned or disabled key owner gets 403 without touching
                 // the browser session (there may not even be one).
                 return new Response(HttpStatus::FORBIDDEN);
             }
-            $userData = new SessionUserData(
-                $userData->id,
-                $sessionUser->getDisplayName(),
-                $sessionUser->getAccessLevel(),
-            );
+            [$userData, $sessionUser] = $apiIdentity;
             $this->requestIdentityService->setApiUser($userData, $sessionUser);
         }
 
@@ -150,5 +95,98 @@ final readonly class AuthorizationPreControllerAction implements PreControllerAc
         }
 
         return null;
+    }
+
+    /**
+     * @return array{0: ?SessionUserData, 1: ?UserEntity}
+     */
+    private function resolveSessionIdentity(): array
+    {
+        $sessionUserData = $this->sessionAuthenticationService->resolve();
+        if ($sessionUserData === null) {
+            return [null, null];
+        }
+
+        $sessionUser = $this->userService->findOneById($sessionUserData->id);
+        if ($sessionUser === null || !UserState::isActive($sessionUser->getState())) {
+            // The account behind this session was deleted or disabled.
+            // Drop the server-side session and continue as anonymous so the
+            // client can still reach /api/session, log in, or log out.
+            // Protected handlers fall through to the usual 401 below.
+            return $this->invalidateSessionIdentity();
+        }
+        if (!$this->sessionService->isSessionSecurityContextValid(fresh: true)) {
+            // Logout may have advanced the generation after session resume
+            // but before authorization. Do not use the stale snapshot.
+            return $this->invalidateSessionIdentity();
+        }
+
+        $currentUserData = $this->buildSessionUserData($sessionUserData->id, $sessionUser);
+        // Writing an unchanged snapshot would mark the session as modified and
+        // make PHP rewrite the row on every request.
+        if ($sessionUserData->displayName !== $currentUserData->displayName
+            || $sessionUserData->accessLevel !== $currentUserData->accessLevel
+        ) {
+            if (!$this->refreshSessionSnapshot($sessionUserData, $currentUserData)) {
+                return $this->invalidateSessionIdentity();
+            }
+        }
+
+        $this->requestIdentityService->setSessionUser($currentUserData, $sessionUser);
+        return [$currentUserData, $sessionUser];
+    }
+
+    /**
+     * Rotates the session ID on an access-level change, then persists the
+     * refreshed snapshot only while the security context is still valid.
+     */
+    private function refreshSessionSnapshot(
+        SessionUserData $previousUserData,
+        SessionUserData $currentUserData,
+    ): bool {
+        if ($previousUserData->accessLevel !== $currentUserData->accessLevel) {
+            $this->sessionService->regenerateId(
+                rotateCsrfToken: false,
+                freshSecurityCheck: false,
+            );
+        }
+        if (!$this->sessionService->isSessionSecurityContextValid()) {
+            return false;
+        }
+        $this->sessionService->setUserData($currentUserData);
+        return true;
+    }
+
+    /**
+     * @return array{0: null, 1: null}
+     */
+    private function invalidateSessionIdentity(): array
+    {
+        $this->sessionService->destroySession();
+        return [null, null];
+    }
+
+    private function buildSessionUserData(int $userId, UserEntity $user): SessionUserData
+    {
+        return new SessionUserData(
+            $userId,
+            $user->getDisplayName(),
+            $user->getAccessLevel(),
+        );
+    }
+
+    /**
+     * @return array{0: SessionUserData, 1: UserEntity}|null
+     */
+    private function resolveApiIdentity(SessionUserData $apiUserData): ?array
+    {
+        $user = $this->userService->findOneById($apiUserData->id);
+        if ($user === null || !UserState::isActive($user->getState())) {
+            return null;
+        }
+        return [
+            $this->buildSessionUserData($apiUserData->id, $user),
+            $user,
+        ];
     }
 }

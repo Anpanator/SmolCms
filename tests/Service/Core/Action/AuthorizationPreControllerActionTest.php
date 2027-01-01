@@ -67,7 +67,6 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             new CorsService(new HandlerMetadata(), allowedOrigins: []),
             new HandlerMetadata(),
         );
-        $this->sessionService->method('isSessionSecurityContextValid')->willReturn(true);
     }
 
     public function testProcessReturnsNullWhenNoAuthenticatedAttribute(): void
@@ -124,6 +123,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->with(1)
             ->willReturn(self::newUserEntity(1, 'test-user', 'Fresh name', AccessLevel::FELLOW))
             ->seal();
+        $this->sessionService->method('isSessionSecurityContextValid')->willReturn(true);
         $this->sessionService
             ->expects(self::once())
             ->method('regenerateId');
@@ -276,6 +276,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->with(1)
             ->willReturn(self::newUserEntity(1, 'test-user', 'Session name', AccessLevel::NOVICE))
             ->seal();
+        $this->sessionService->method('isSessionSecurityContextValid')->willReturn(true);
         $this->sessionService->expects(self::never())->method('setUserData');
         $this->sessionService->expects(self::never())->method('destroySession');
 
@@ -302,6 +303,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->with(1)
             ->willReturn(self::newUserEntity(1, 'test-user', 'Fresh name', AccessLevel::WIZARD))
             ->seal();
+        $this->sessionService->method('isSessionSecurityContextValid')->willReturn(true);
         $this->sessionService->expects(self::once())->method('regenerateId');
         $this->sessionService->expects(self::once())->method('setUserData');
         $this->sessionService->expects(self::never())->method('destroySession');
@@ -328,6 +330,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->with(1)
             ->willReturn(self::newUserEntity(1, 'test-user', 'Session name', AccessLevel::FELLOW))
             ->seal();
+        $this->sessionService->method('isSessionSecurityContextValid')->willReturn(true);
         $this->sessionService->expects(self::never())->method('regenerateId');
         $this->sessionService->expects(self::never())->method('setUserData');
         $this->sessionService->expects(self::never())->method('destroySession');
@@ -356,6 +359,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->with(1)
             ->willReturn(self::newUserEntity(1, 'test-user', 'New name', AccessLevel::FELLOW))
             ->seal();
+        $this->sessionService->method('isSessionSecurityContextValid')->willReturn(true);
         $this->sessionService->expects(self::never())->method('regenerateId');
         $this->sessionService
             ->expects(self::once())
@@ -568,6 +572,7 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
             ->with(1)
             ->willReturn(self::newUserEntity(1, 'test-user', 'Current display name', AccessLevel::NOVICE))
             ->seal();
+        $this->sessionService->method('isSessionSecurityContextValid')->willReturn(true);
         $this->sessionService
             ->expects(self::once())
             ->method('regenerateId');
@@ -583,6 +588,78 @@ class AuthorizationPreControllerActionTest extends SimpleTestCase
 
         self::assertNotNull($result);
         self::assertSame(HttpStatus::FORBIDDEN, $result->getStatus());
+    }
+
+    public function testProcessDestroysSessionAndReturnsUnauthorizedWhenFreshSecurityContextIsInvalid(): void
+    {
+        $controller = new AuthorizationPreControllerActionTest_WithAuthController();
+        $request = $this->request;
+        $handlerArguments = [];
+        $this->sessionAuthenticationService
+            ->expects(self::once())
+            ->method('resolve')
+            ->willReturn(new SessionUserData(1, 'Session name', AccessLevel::FELLOW))
+            ->seal();
+        $this->apiKeyAuthenticationService->expects(self::never())->method('resolve');
+        $this->userService
+            ->expects(self::once())
+            ->method('findOneById')
+            ->with(1)
+            ->willReturn(self::newUserEntity(1, 'test-user', 'Session name', AccessLevel::FELLOW))
+            ->seal();
+        $this->sessionService
+            ->expects(self::once())
+            ->method('isSessionSecurityContextValid')
+            ->with(true)
+            ->willReturn(false);
+        $this->sessionService->expects(self::never())->method('regenerateId');
+        $this->sessionService->expects(self::never())->method('setUserData');
+        $this->sessionService->expects(self::once())->method('destroySession');
+
+        $result = $this->action->process($request, $controller, 'restrictedFellow', $handlerArguments);
+
+        self::assertNotNull($result);
+        self::assertSame(HttpStatus::UNAUTHORIZED, $result->getStatus());
+        self::assertNull($this->requestIdentityService->getUserData());
+    }
+
+    public function testProcessDestroysSessionWhenSecurityContextIsInvalidAfterSnapshotRotation(): void
+    {
+        $controller = new AuthorizationPreControllerActionTest_NoAuthController();
+        $request = $this->request;
+        $handlerArguments = [];
+        $this->sessionAuthenticationService
+            ->expects(self::once())
+            ->method('resolve')
+            ->willReturn(new SessionUserData(1, 'Stale name', AccessLevel::NOVICE))
+            ->seal();
+        $this->apiKeyAuthenticationService->expects(self::never())->method('resolve');
+        $this->userService
+            ->expects(self::once())
+            ->method('findOneById')
+            ->with(1)
+            ->willReturn(self::newUserEntity(1, 'test-user', 'Fresh name', AccessLevel::FELLOW))
+            ->seal();
+        $securityChecks = [];
+        $this->sessionService
+            ->expects(self::exactly(2))
+            ->method('isSessionSecurityContextValid')
+            ->willReturnCallback(static function (bool $fresh = false) use (&$securityChecks): bool {
+                $securityChecks[] = $fresh;
+                return $fresh;
+            });
+        $this->sessionService
+            ->expects(self::once())
+            ->method('regenerateId')
+            ->with(false, false);
+        $this->sessionService->expects(self::never())->method('setUserData');
+        $this->sessionService->expects(self::once())->method('destroySession');
+
+        $result = $this->action->process($request, $controller, 'handle', $handlerArguments);
+
+        self::assertNull($result, 'the request must continue as anonymous');
+        self::assertSame([true, false], $securityChecks);
+        self::assertNull($this->requestIdentityService->getUserData());
     }
 
     public function testProcessDestroysSessionAndReturnsUnauthorizedWhenSessionUserNoLongerExists(): void
