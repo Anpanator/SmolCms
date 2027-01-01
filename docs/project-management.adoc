@@ -37,7 +37,7 @@ unknown or invisible request-body references return `404`.
 
 Project states default to Refinement, TODO, WIP, QA, Done, and Rejected. TODO,
 WIP, Done, and Rejected are mandatory. Removing a custom state requires a
-replacement state and reassigns affected tasks.
+different replacement state in the same project and reassigns affected tasks.
 
 Moving a task into or within WIP or a later state requires all dependencies to
 be Done in that project; a Rejected dependency does not satisfy the gate.
@@ -132,7 +132,9 @@ Task search supports separate filters: `q` matches a title substring using
 Unicode case folding, while `projectIdValue` requires an exact Project ID
 match. Additional filters cover state, priority range, creation date, and
 project field values (`fieldValues[<fieldId>]=<value>`: text partial and
-case-insensitive, number numeric, date/select/checkbox exact). A page beyond
+case-insensitive, number numeric, date/select/checkbox exact). Impossible
+dates, a `priorityMin` above `priorityMax`, and non-empty field filters without
+a valid `projectId` fail request validation with `400`. A page beyond
 the result set reloads the last valid page. The project sidebar reloads its
 project list only when the board opens; auto-refresh reloads the board every
 10 seconds when enabled. The auto-refresh toggle is kept in browser session

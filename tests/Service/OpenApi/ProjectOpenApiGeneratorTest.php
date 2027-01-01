@@ -15,6 +15,7 @@ use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\ProjectStateKind;
 use SmolCms\Service\OpenApi\ProjectOpenApiGenerator;
 use SmolCms\Service\Project\TaskCommentService;
+use SmolCms\Service\Validation\CalendarDate;
 use SmolCms\Test\Service\OpenApi\Fixture\OpenApiFixtureRequest;
 use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\SimpleTestCase;
@@ -159,6 +160,19 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
             ],
             $byName['fieldValues']['schema'],
         );
+    }
+
+    public function testTaskSearchDateFiltersAreDocumentedAsCalendarDates(): void
+    {
+        $spec = $this->generator->generate();
+        $parameters = $spec['paths']['/api/projects/tasks/search']['get']['parameters'];
+        $byName = array_column($parameters, null, 'name');
+
+        foreach (['createdFrom', 'createdTo'] as $name) {
+            self::assertSame('string', $byName[$name]['schema']['type']);
+            self::assertTrue($byName[$name]['schema']['nullable']);
+            self::assertSame(CalendarDate::PATTERN, $byName[$name]['schema']['pattern']);
+        }
     }
 
     public function testTaskCommentEndpointsAreDocumented(): void    {

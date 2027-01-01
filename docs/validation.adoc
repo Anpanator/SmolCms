@@ -30,7 +30,9 @@ hash fail validation with an empty `400` before reaching controllers.
 services through `TagName`. `ValidateCalendarDate` and the date parsers in the
 expense calculator, image meta filters, project fields, and task search share
 `CalendarDate`, so they accept exactly the same real `YYYY-MM-DD` calendar dates
-(leap days included, impossible dates rejected). Dynamic project-field values
+(leap days included, impossible dates rejected). Task-search date filters carry
+`ValidateCalendarDate` directly, so impossible dates fail request validation.
+Dynamic project-field values
 share `ProjectFieldValueRules` across task saves, field-definition compatibility
 checks, field filters, and response payloads, so text whitespace, number/date
 trimming, select matching, checkbox representations, and text length limits
@@ -71,7 +73,13 @@ return $tagService->categoryExists($value);
 ----
 
 The context exposes the object being validated for sibling comparisons such as
-`#[ValidateSameAs(property: 'password')]`. Return early for `null` or malformed
+`#[ValidateSameAs(property: 'password')]`, `ValidateNotGreaterThan`, and
+`ValidateDifferentFrom` (positive integer IDs compare after normalization).
+Project task requests validate positive-ID lists, task-identifier lists,
+field-value maps, and initial-state maps before domain services run. Task
+search accepts an empty field filter map without `projectId`, requires a valid
+`projectId` for non-empty filters, and resolves `ProjectTaskFieldFilterService`
+to check the project's field definitions. Return early for `null` or malformed
 values. Tests can inject a stub resolver or use `TestServiceResolver`.
 
 === Browser validation

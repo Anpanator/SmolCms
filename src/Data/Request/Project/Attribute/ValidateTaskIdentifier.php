@@ -20,9 +20,11 @@ final readonly class ValidateTaskIdentifier implements PropertyValidationAttribu
 {
     public function validate(mixed $value, ValidationContext $context): bool
     {
-        if ($value === null) {
-            return true;
-        }
+        return $value === null || self::isValid($value);
+    }
+
+    public static function isValid(mixed $value): bool
+    {
         if (PositiveInteger::tryParse($value) !== null) {
             return true;
         }

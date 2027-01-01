@@ -396,6 +396,12 @@ class ProjectControllerTest extends FunctionalTestCase
         self::assertSame('Review', $createdState['states'][6]['name']);
         self::assertSame('custom', $createdState['states'][6]['kind']);
         $reviewId = $createdState['states'][6]['id'];
+        $sameReplacement = $this->simulateApiRequest(
+            HttpMethod::POST,
+            '/api/projects/' . $projectId . '/states/remove',
+            ['stateId' => $reviewId, 'replacementStateId' => $reviewId],
+        );
+        self::assertSame(HttpStatus::BAD_REQUEST, $sameReplacement->getStatus());
 
         $duplicate = $this->simulateApiRequest(
             HttpMethod::POST,

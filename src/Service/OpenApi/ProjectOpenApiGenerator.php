@@ -18,11 +18,13 @@ use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Request\Attribute\FromQuery;
 use SmolCms\Data\Request\ValidatedRequest;
 use SmolCms\Service\OpenApi\Attribute\OpenApiProperty;
+use SmolCms\Service\Validation\Attribute\ValidateCalendarDate;
 use SmolCms\Service\Validation\Attribute\ValidateEnumValue;
 use SmolCms\Service\Validation\Attribute\ValidateNotNull;
 use SmolCms\Service\Validation\Attribute\ValidateRange;
 use SmolCms\Service\Validation\Attribute\ValidateRegex;
 use SmolCms\Service\Validation\Attribute\ValidateStringSize;
+use SmolCms\Service\Validation\CalendarDate;
 use stdClass;
 
 /**
@@ -530,6 +532,11 @@ final readonly class ProjectOpenApiGenerator
         $regex = $this->firstAttribute($property, $parameter, ValidateRegex::class);
         if ($regex instanceof ValidateRegex) {
             $schema['pattern'] = (new ReflectionProperty(ValidateRegex::class, 'pattern'))->getValue($regex);
+        }
+
+        $calendarDate = $this->firstAttribute($property, $parameter, ValidateCalendarDate::class);
+        if ($calendarDate instanceof ValidateCalendarDate) {
+            $schema['pattern'] = CalendarDate::PATTERN;
         }
 
         $enumValue = $this->firstAttribute($property, $parameter, ValidateEnumValue::class);

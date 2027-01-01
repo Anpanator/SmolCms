@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Data\Request\Project;
 
+use SmolCms\Data\Request\Project\Attribute\ValidateFieldValueMap;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Request\ValidatedRequest;
 use SmolCms\Service\OpenApi\Attribute\OpenApiProperty;
@@ -27,6 +28,7 @@ readonly class TaskUpdateRequest extends ValidatedRequest
         #[ValidateRange(min: 1, max: 10)]
         #[OpenApiProperty(description: 'Priority from 1 (highest, most important) to 10 (lowest).')]
         public ?int $priority = null,
+        #[ValidateFieldValueMap]
         public ?array $fieldValues = null,
     )
     {

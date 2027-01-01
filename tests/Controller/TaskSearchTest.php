@@ -104,8 +104,11 @@ class TaskSearchTest extends FunctionalTestCase
             ['projectId' => 'abc'],
             ['perPage' => '101'],
             ['priorityMin' => '0'],
+            ['priorityMin' => '8', 'priorityMax' => '3'],
             ['createdFrom' => '2026-13-01'],
+            ['createdFrom' => '2026-02-30'],
             ['fieldValues' => [$summaryFieldId => 'needle']],
+            ['projectId' => (string)$firstProjectId, 'fieldValues' => [0 => 'needle']],
             ['projectId' => (string)$firstProjectId, 'fieldValues' => [999_999 => 'needle']],
             ['projectId' => (string)$firstProjectId, 'fieldValues' => [$summaryFieldId => ['nested']]],
         ] as $invalidQuery) {
