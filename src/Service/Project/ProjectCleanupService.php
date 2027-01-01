@@ -52,6 +52,33 @@ readonly class ProjectCleanupService extends EntityService
      */
     public function deleteWholeProjects(array $projectIds): array
     {
+        $projectIds = $this->normalizeProjectIds($projectIds);
+
+        return $this->withinTransaction(function () use ($projectIds): array {
+            $this->assertProjectsExist($projectIds);
+
+            $memberships = $this->projectTaskEntityService->findForProjects($projectIds);
+            $taskIds = $this->validateMemberships($memberships);
+            $this->assertNoExternalTaskMemberships($taskIds, $projectIds);
+
+            $this->deleteTaskScopedRows($taskIds);
+            $this->deleteProjectScopedRows($projectIds, $taskIds);
+            $this->assertCleanupCompleted($projectIds, $taskIds);
+
+            return [
+                'projects' => count($projectIds),
+                'tasks' => count($taskIds),
+                'memberships' => count($memberships),
+            ];
+        });
+    }
+
+    /**
+     * @param list<int> $projectIds
+     * @return list<int>
+     */
+    private function normalizeProjectIds(array $projectIds): array
+    {
         $projectIds = $projectIds |> array_unique(...) |> array_values(...);
         if ($projectIds === []) {
             throw new InvalidStateException('At least one project ID is required for whole-unit cleanup.');
@@ -61,80 +88,131 @@ readonly class ProjectCleanupService extends EntityService
                 throw new InvalidStateException('Project IDs must be positive integers.');
             }
         }
+        return $projectIds;
+    }
 
-        return $this->withinTransaction(function () use ($projectIds): array {
-            $projects = $this->projectEntityService->findByIds($projectIds);
-            if (count($projects) !== count($projectIds)) {
-                throw new InvalidStateException('A requested project does not exist; no rows were changed.');
-            }
+    /** @param list<int> $projectIds */
+    private function assertProjectsExist(array $projectIds): void
+    {
+        $projects = $this->projectEntityService->findByIds($projectIds);
+        if (count($projects) !== count($projectIds)) {
+            throw new InvalidStateException('A requested project does not exist; no rows were changed.');
+        }
+    }
 
-            $memberships = $this->projectTaskEntityService->findForProjects($projectIds);
-            $taskIdMap = [];
-            foreach ($memberships as $membership) {
-                $taskId = $membership->getTaskId();
-                $taskIdMap[$taskId] = true;
-                if ($this->taskEntityService->findOneById($taskId) === null) {
-                    throw new InvalidStateException("Task $taskId is missing; no rows were changed.");
-                }
-                if ($this->projectStateEntityService->findOneForProject(
-                    $membership->getProjectId(),
-                    $membership->getStateId(),
-                ) === null) {
-                    throw new InvalidStateException(
-                        "Task $taskId has an invalid state in project {$membership->getProjectId()}; no rows were changed.",
-                    );
-                }
-            }
-            $taskIds = array_keys($taskIdMap);
+    /**
+     * @param list<ProjectTaskEntity> $memberships
+     * @return list<int>
+     */
+    private function validateMemberships(array $memberships): array
+    {
+        $taskIdMap = [];
+        $stateIds = [];
+        foreach ($memberships as $membership) {
+            $taskIdMap[$membership->getTaskId()] = true;
+            $stateIds[$membership->getStateId()] = true;
+        }
 
-            if ($taskIds !== []) {
-                $allowedProjects = array_fill_keys($projectIds, true);
-                foreach ($this->projectTaskEntityService->findForTaskIds($taskIds) as $membership) {
-                    if (!isset($allowedProjects[$membership->getProjectId()])) {
-                        throw new InvalidStateException(
-                            "Task {$membership->getTaskId()} also belongs to project {$membership->getProjectId()} "
-                            . 'outside the cleanup set; no rows were changed.',
-                        );
-                    }
-                }
-            }
+        $tasks = $this->taskEntityService->findByIds(array_keys($taskIdMap));
+        $states = $this->projectStateEntityService->findByIds(array_keys($stateIds));
 
-            if ($taskIds !== []) {
-                $this->deleteDecisionRowsForTasks($taskIds);
-                $this->deleteWhereIn(TaskCommentEntity::class, 'task_id', $taskIds);
-                $this->deleteWhereIn(TaskDependencyEntity::class, 'task_id', $taskIds);
-                $this->deleteWhereIn(TaskDependencyEntity::class, 'depends_on_task_id', $taskIds);
-                $this->deleteWhereIn(TaskFieldValueEntity::class, 'task_id', $taskIds);
+        foreach ($memberships as $membership) {
+            $taskId = $membership->getTaskId();
+            if (!isset($tasks[$taskId])) {
+                throw new InvalidStateException("Task $taskId is missing; no rows were changed.");
             }
-            $this->deleteFieldValuesForProjects($projectIds);
-            $this->deleteWhereIn(ProjectTaskEntity::class, 'project_id', $projectIds);
-            $this->deleteWhereIn(ProjectTaskEntity::class, 'task_id', $taskIds);
-            $this->deleteWhereIn(ProjectTaskFieldEntity::class, 'project_id', $projectIds);
-            $this->deleteWhereIn(ProjectStateEntity::class, 'project_id', $projectIds);
-            $this->deleteWhereIn(ProjectMemberEntity::class, 'project_id', $projectIds);
-            $this->deleteWhereIn(TaskEntity::class, 'id', $taskIds);
-            $this->deleteWhereIn(ProjectEntity::class, 'id', $projectIds);
+            $state = $states[$membership->getStateId()] ?? null;
+            if ($state === null || $state->getProjectId() !== $membership->getProjectId()) {
+                throw new InvalidStateException(
+                    "Task $taskId has an invalid state in project {$membership->getProjectId()}; no rows were changed.",
+                );
+            }
+        }
 
-            if ($this->projectTaskEntityService->findForProjects($projectIds) !== []) {
-                throw new InvalidStateException('Project memberships remain after cleanup; rolling back.');
-            }
-            foreach ($projectIds as $projectId) {
-                if ($this->projectEntityService->findOneById($projectId) !== null) {
-                    throw new InvalidStateException("Project $projectId remains after cleanup; rolling back.");
-                }
-            }
-            foreach ($taskIds as $taskId) {
-                if ($this->taskEntityService->findOneById($taskId) !== null) {
-                    throw new InvalidStateException("Task $taskId remains after cleanup; rolling back.");
-                }
-            }
+        return array_keys($taskIdMap);
+    }
 
-            return [
-                'projects' => count($projectIds),
-                'tasks' => count($taskIds),
-                'memberships' => count($memberships),
-            ];
-        });
+    /**
+     * @param list<int> $taskIds
+     * @param list<int> $projectIds
+     */
+    private function assertNoExternalTaskMemberships(array $taskIds, array $projectIds): void
+    {
+        if ($taskIds === []) {
+            return;
+        }
+        $allowedProjects = array_fill_keys($projectIds, true);
+        foreach ($this->projectTaskEntityService->findForTaskIds($taskIds) as $membership) {
+            if (!isset($allowedProjects[$membership->getProjectId()])) {
+                throw new InvalidStateException(
+                    "Task {$membership->getTaskId()} also belongs to project {$membership->getProjectId()} "
+                    . 'outside the cleanup set; no rows were changed.',
+                );
+            }
+        }
+    }
+
+    /** @param list<int> $taskIds */
+    private function deleteTaskScopedRows(array $taskIds): void
+    {
+        if ($taskIds === []) {
+            return;
+        }
+        $this->deleteDecisionRowsForTasks($taskIds);
+        $this->deleteWhereIn(TaskCommentEntity::class, 'task_id', $taskIds);
+        $this->deleteWhereIn(TaskDependencyEntity::class, 'task_id', $taskIds);
+        $this->deleteWhereIn(TaskDependencyEntity::class, 'depends_on_task_id', $taskIds);
+        $this->deleteWhereIn(TaskFieldValueEntity::class, 'task_id', $taskIds);
+    }
+
+    /**
+     * @param list<int> $projectIds
+     * @param list<int> $taskIds
+     */
+    private function deleteProjectScopedRows(array $projectIds, array $taskIds): void
+    {
+        $this->deleteFieldValuesForProjects($projectIds);
+        $this->deleteWhereIn(ProjectTaskEntity::class, 'project_id', $projectIds);
+        $this->deleteWhereIn(ProjectTaskEntity::class, 'task_id', $taskIds);
+        $this->deleteWhereIn(ProjectTaskFieldEntity::class, 'project_id', $projectIds);
+        $this->deleteWhereIn(ProjectStateEntity::class, 'project_id', $projectIds);
+        $this->deleteWhereIn(ProjectMemberEntity::class, 'project_id', $projectIds);
+        $this->deleteWhereIn(TaskEntity::class, 'id', $taskIds);
+        $this->deleteWhereIn(ProjectEntity::class, 'id', $projectIds);
+    }
+
+    /**
+     * @param list<int> $projectIds
+     * @param list<int> $taskIds
+     */
+    private function assertCleanupCompleted(array $projectIds, array $taskIds): void
+    {
+        if ($this->projectTaskEntityService->findForProjects($projectIds) !== []) {
+            throw new InvalidStateException('Project memberships remain after cleanup; rolling back.');
+        }
+        $this->assertNoRemainingEntities(
+            'Project',
+            $this->projectEntityService->findByIds($projectIds),
+            $projectIds,
+        );
+        $this->assertNoRemainingEntities(
+            'Task',
+            $this->taskEntityService->findByIds($taskIds),
+            $taskIds,
+        );
+    }
+
+    /**
+     * @param array<int, object> $remainingEntities Keyed by entity ID.
+     * @param list<int> $ids
+     */
+    private function assertNoRemainingEntities(string $label, array $remainingEntities, array $ids): void
+    {
+        foreach ($ids as $id) {
+            if (isset($remainingEntities[$id])) {
+                throw new InvalidStateException("$label $id remains after cleanup; rolling back.");
+            }
+        }
     }
 
     /** @param list<int> $taskIds */

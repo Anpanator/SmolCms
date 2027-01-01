@@ -222,6 +222,77 @@ class ProjectCleanupServiceTest extends FunctionalTestCase
         self::assertCount(1, $this->projectTaskEntityService->findForProject($projectId));
     }
 
+    public function testMissingTaskAbortsWithoutChangingExistingUnits(): void
+    {
+        $owner = $this->createUserFixture('cleanup-orphan-owner', 'Cleanup Owner');
+        $ownerId = IdTestUtils::requireId($owner->getId());
+        [$projectId, $taskId] = $this->createProjectWithTask($ownerId, 'MST', 'Missing task target');
+        $this->withForeignKeysDisabled(fn() => $this->taskEntityService->deleteById($taskId));
+
+        try {
+            $this->cleanupService->deleteWholeProjects([$projectId]);
+            self::fail('A missing task must stop cleanup.');
+        } catch (InvalidStateException $exception) {
+            self::assertSame("Task $taskId is missing; no rows were changed.", $exception->getMessage());
+        }
+
+        self::assertNotNull($this->projectEntityService->findOneById($projectId));
+        self::assertCount(1, $this->projectTaskEntityService->findForProject($projectId));
+    }
+
+    public function testMembershipStateFromAnotherProjectAbortsWithoutChangingExistingUnits(): void
+    {
+        $owner = $this->createUserFixture('cleanup-state-owner', 'Cleanup Owner');
+        $ownerId = IdTestUtils::requireId($owner->getId());
+        [$projectId, $taskId] = $this->createProjectWithTask($ownerId, 'STA', 'Invalid state target');
+        $otherProject = $this->createProjectFixture($ownerId, 'OTH');
+        $foreignStateId = IdTestUtils::requireId($otherProject['states']['TODO']->getId());
+        $membership = $this->projectTaskEntityService->findForProject($projectId)[0];
+        $membership->setStateId($foreignStateId);
+        $this->projectTaskEntityService->update($membership);
+
+        try {
+            $this->cleanupService->deleteWholeProjects([$projectId]);
+            self::fail('A membership state outside its project must stop cleanup.');
+        } catch (InvalidStateException $exception) {
+            self::assertSame(
+                "Task $taskId has an invalid state in project $projectId; no rows were changed.",
+                $exception->getMessage(),
+            );
+        }
+
+        self::assertNotNull($this->projectEntityService->findOneById($projectId));
+        self::assertNotNull($this->taskEntityService->findOneById($taskId));
+        self::assertCount(1, $this->projectTaskEntityService->findForProject($projectId));
+    }
+
+    public function testMembershipValidationReportsFirstFailureInMembershipOrder(): void
+    {
+        $owner = $this->createUserFixture('cleanup-order-owner', 'Cleanup Owner');
+        $ownerId = IdTestUtils::requireId($owner->getId());
+        [$invalidStateProjectId, $invalidStateTaskId] = $this->createProjectWithTask($ownerId, 'ORD', 'First');
+        [$missingTaskProjectId, $missingTaskId] = $this->createProjectWithTask($ownerId, 'ORD2', 'Second');
+        $otherProject = $this->createProjectFixture($ownerId, 'REF');
+        $foreignStateId = IdTestUtils::requireId($otherProject['states']['TODO']->getId());
+        $membership = $this->projectTaskEntityService->findForProject($invalidStateProjectId)[0];
+        $membership->setStateId($foreignStateId);
+        $this->projectTaskEntityService->update($membership);
+        $this->withForeignKeysDisabled(fn() => $this->taskEntityService->deleteById($missingTaskId));
+
+        try {
+            $this->cleanupService->deleteWholeProjects([$invalidStateProjectId, $missingTaskProjectId]);
+            self::fail('Validation must stop at the first failing membership.');
+        } catch (InvalidStateException $exception) {
+            self::assertSame(
+                "Task $invalidStateTaskId has an invalid state in project $invalidStateProjectId; no rows were changed.",
+                $exception->getMessage(),
+            );
+        }
+
+        self::assertNotNull($this->projectEntityService->findOneById($invalidStateProjectId));
+        self::assertNotNull($this->projectEntityService->findOneById($missingTaskProjectId));
+    }
+
     /** @return array{0: int, 1: int} */
     private function createProjectWithTask(int $ownerId, string $taskShort, string $title): array
     {

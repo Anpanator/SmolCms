@@ -56,6 +56,15 @@ readonly class ProjectStateEntityService extends EntityService
         return $result[0] ?? null;
     }
 
+    /**
+     * @param list<int> $ids
+     * @return array<int, ProjectStateEntity> Keyed by state ID.
+     */
+    public function findByIds(array $ids): array
+    {
+        return $this->findEntitiesByIds(ProjectStateEntity::class, $ids);
+    }
+
     public function deleteForProject(int $projectId): void
     {
         $criteria = new QueryCriteria();
