@@ -13,6 +13,7 @@ import {
     showMessage,
 } from '../forms.js';
 import {createConfirmDialog, createModal} from '../modal.js';
+import {daysInMonth} from './dates.js';
 import {formatEuroCents, formatEuroCentsForInput, parseEuroToCents} from './money.js';
 import {projectApiPath, RoutePath} from '../routes.js';
 import {LIMITS} from '../validation.js';
@@ -623,12 +624,4 @@ function isValidCalendarDate(value) {
         return false;
     }
     return day <= daysInMonth(year, month);
-}
-
-function daysInMonth(year, month) {
-    if (month === 2) {
-        const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-        return leap ? 29 : 28;
-    }
-    return [4, 6, 9, 11].includes(month) ? 30 : 31;
 }

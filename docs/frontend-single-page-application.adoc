@@ -19,7 +19,8 @@ Client-page GET routes return this shell, so deep links survive reloads.
 * View modules live in `views/`. Shared helpers include `paginatedTable.js`,
   `moderationQueue.js`, `forms.js`, `modal.js`, `reauth.js`, `webauthn.js`,
   `autoSuggest.js`, `searchBox.js`, `tagNames.js`, `tagLinks.js`, `hotkeys.js`,
-  `shareLinks.js`, and `expenseCalculator/{money,transactionModal,shareLinkModal}.js`.
+  `shareLinks.js`, and
+  `expenseCalculator/{dates,money,model,shareLinkModal,transactionModal,workspace}.js`.
   `public/js/webauthn.js` provides feature detection, option and credential
   conversion (`createWebAuthnCredential()`, `getWebAuthnAssertion()`), and
   user-safe `WebAuthnError` classification (`unsupported`, `cancelled`,
@@ -311,7 +312,12 @@ actions sidebar in the shared layout without page or calculation headers. The
 left sidebar lists the user's calculations and opens the add-calculation form
 with a title and fixed EUR currency; selecting a calculation opens its
 Annual/Monthly/Weekly view selector (default Monthly) with
-Previous/Next/Today period navigation.
+Previous/Next/Today period navigation. Owner and shared views share the
+`expenseCalculator/workspace.js` component for detail and summary loading,
+period and view navigation, annual totals, occurrence rendering, and arrow
+shortcuts; the owner view supplies its private endpoints, sidebar, add form,
+and modals, while the shared view supplies the isolated public transport,
+read-only header, and invalid-link transition.
 While a calculation workspace is open, the page registers
 `ArrowLeft`/`ArrowRight` period navigation and `ArrowUp`/`ArrowDown` view
 switching (broader/narrower, no-op at boundaries) through `hotkeys.js`;

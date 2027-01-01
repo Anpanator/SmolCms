@@ -9,6 +9,7 @@ import {
     useFetch,
 } from './mocks.js';
 import {createExpenseCalculatorView} from '../../public/js/views/expenseCalculator.js';
+import {messageForStatus} from '../../public/js/forms.js';
 import {RoutePath} from '../../public/js/routes.js';
 import {LIMITS} from '../../public/js/validation.js';
 
@@ -1245,6 +1246,67 @@ export async function testStaleSummaryResponsesAndErrorsAreIgnored() {
         assertEqual(view.querySelector('.expense-calculator-period-heading').textContent, 'January 2027');
         assertTrue(occurrenceRows(view).some((row) => row[0] === '2027-01-09'));
         assertEqual(summaryCalls(fetchMock).length, 4);
+    } finally {
+        restore();
+    }
+}
+
+export async function testOwnerDetail404ShowsStatusErrorWithoutClearingSidebar() {
+    const mounted = await loadView(baseHandler({
+        detail: () => ({status: 404, body: null}),
+    }));
+    const {view, fetchMock, restore} = mounted;
+    try {
+        await openFirstCalculation(mounted);
+        assertEqual(summaryCalls(fetchMock).length, 0, 'an invalid detail must not request a summary');
+        const status = view.querySelector('.expense-calculator-calculation-status');
+        assertTrue(status !== null, 'detail errors should render in the main status view');
+        const message = status.querySelector('.form-message');
+        assertFalse(message.hidden);
+        assertEqual(message.textContent, messageForStatus(404));
+        assertEqual(view.querySelector('.expense-calculator-view-selector'), null);
+        assertEqual(view.querySelector('.expense-calculator-invalid-link'), null);
+        assertEqual(
+            view.querySelector('.expense-calculator-list-item--active')?.getAttribute('data-calculation-id'),
+            '1',
+            'a failed detail load keeps the selected sidebar item',
+        );
+        assertTrue(view.querySelector('.expense-calculator-add-transaction').disabled);
+        assertTrue(view.querySelector('.expense-calculator-share-link-button').disabled);
+    } finally {
+        restore();
+    }
+}
+
+export async function testOwnerSummary404ShowsErrorAndRecoversOnNavigation() {
+    let summaryRequests = 0;
+    const mounted = await loadView(baseHandler({
+        summary: (_id, params) => {
+            summaryRequests++;
+            if (summaryRequests === 1) {
+                return {status: 404, body: null};
+            }
+            return {status: 200, body: emptySummaryFor(params)};
+        },
+    }));
+    const {view, restore} = mounted;
+    try {
+        await openFirstCalculation(mounted);
+        assertEqual(summaryRequests, 1);
+        const message = view.querySelector('.expense-calculator-calculation .form-message');
+        assertTrue(message !== null);
+        assertFalse(message.hidden);
+        assertEqual(message.textContent, messageForStatus(404));
+        assertEqual(view.querySelector('.expense-calculator-period-card'), null);
+        assertEqual(view.querySelector('.expense-calculator-invalid-link'), null);
+        assertFalse(view.querySelector('.expense-calculator-add-transaction').disabled);
+
+        view.querySelector('.expense-calculator-next').click();
+        await settle();
+        assertEqual(summaryRequests, 2);
+        assertTrue(view.querySelector('.expense-calculator-calculation .form-message').hidden);
+        assertEqual(view.querySelectorAll('.expense-calculator-period-card').length, 1);
+        assertEqual(view.querySelector('.expense-calculator-period-heading')?.textContent, 'January 2027');
     } finally {
         restore();
     }
