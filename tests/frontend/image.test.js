@@ -746,6 +746,42 @@ export async function testImageViewDeleteFallsBackHomeWhenPreviousNeighborLookup
     }
 }
 
+export async function testImageViewDeleteDisablesRepeatedActionsWhilePending() {
+    const pendingDelete = deferred();
+    const {view, fetchMock, navigateCalls, restore} = await modView((url, options) => {
+        if (url === '/api/image/detail?id=7') {
+            return detailResponse();
+        }
+        if (url === '/api/image/neighbor?id=7&direction=previous') {
+            return {status: 200, body: {id: null}};
+        }
+        if (url === '/api/image/delete?id=7' && options.method === 'POST') {
+            return pendingDelete.promise;
+        }
+        return {status: 200, body: null};
+    });
+    try {
+        const deleteButton = view.querySelector('.mod-action-delete');
+        deleteButton.click();
+        await settle();
+        assertTrue(deleteButton.disabled, 'the delete button should disable while pending');
+        assertEqual(deleteButton.getAttribute('aria-disabled'), 'true');
+
+        deleteButton.click();
+        pressKey(view, 'Delete');
+        await settle();
+        assertEqual(fetchMock.calls.filter((call) => call.url === '/api/image/delete?id=7').length, 1,
+            'pending deletion must ignore repeated clicks and hotkeys');
+
+        pendingDelete.resolve({status: 204, body: null});
+        await settle();
+        assertEqual(JSON.stringify(navigateCalls), JSON.stringify(['/']));
+    } finally {
+        pendingDelete.resolve({status: 204, body: null});
+        restore();
+    }
+}
+
 export async function testImageViewDeleteFailureShowsMessageAndStays() {
     const {view, fetchMock, navigateCalls, restore} = await modView((url, options) => {
         if (url === '/api/image/detail?id=7') {

@@ -6,23 +6,19 @@
  * image moves it to the delete queue without a confirmation dialog.
  * Importing this module has no side effects.
  */
-import {get, postJson} from '../api.js';
-import {AccessLevel, hasAccessLevel} from '../accessLevel.js';
+import {get} from '../api.js';
 import {el} from '../dom.js';
-import {createMessageBox, messageForStatus, showMessage} from '../forms.js';
-import {createImageDetails, formatFileSize} from '../imageDetails.js';
-import {createImageRatingControl} from '../imageRating.js';
-import {createQuickTagsToggle, createQuickTagsView} from '../quickTags.js';
+import {messageForStatus, showMessage} from '../forms.js';
+import {formatFileSize} from '../imageDetails.js';
+import {createImageTaggingWorkspace} from '../imageTaggingWorkspace.js';
+import {shouldIgnoreHotkeyEvent} from '../hotkeys.js';
 import {createSearchView, normalizeTags} from '../search.js';
 import {RoutePath} from '../routes.js';
-import {createTagList} from '../tagList.js';
-import {registerViewHotkeys, shouldIgnoreHotkeyEvent} from '../hotkeys.js';
 
 export {formatFileSize};
 
 const DETAIL_URL = RoutePath.API_IMAGE_DETAIL;
 const NEIGHBOR_URL = RoutePath.API_IMAGE_NEIGHBOR;
-const DELETE_URL = RoutePath.API_IMAGE_DELETE;
 const NOT_FOUND_MESSAGE = 'Image not found.';
 const FORBIDDEN_MESSAGE = 'You do not have permission to view this image.';
 const NO_PREVIOUS_MESSAGE = 'There is no previous image.';
@@ -41,37 +37,8 @@ export function createImageView({
         signal,
     });
     onCleanup(() => search.close());
-    const status = createMessageBox();
-    const imageDetails = createImageDetails({canDownload: Boolean(session.getUser())});
-    let quickTags = null;
-    const tagList = createTagList({
-        session,
-        status,
-        signal,
-        onRefresh: () => loadImage(imageId, state, applyImage),
-        onChange: (currentId, tags) => quickTags?.updateImage(currentId, tags),
-    });
-    quickTags = createQuickTagsView({
-        status,
-        signal,
-        onTagAdded: (tagName) => tagList.addTag(tagName),
-        onTagRemoved: (tagName) => tagList.removeTag(tagName),
-    });
 
-    let currentImage = null;
     let navigationPending = false;
-    let deletePending = false;
-    const ratingControl = createImageRatingControl({
-        session,
-        status,
-        signal,
-        onChange: (rating, changedImageId) => {
-            if (currentImage?.id === changedImageId) {
-                currentImage = {...currentImage, rating};
-            }
-        },
-    });
-
     const nextButton = createNavButton('image-nav-next', 'Next', 'next');
     const previousButton = createNavButton('image-nav-previous', 'Prev', 'previous');
     const imageNav = el('nav', {
@@ -83,61 +50,38 @@ export function createImageView({
         className: 'image-toolbar',
         children: [search.element],
     });
-    const deleteButton = hasAccessLevel(session.getUser(), AccessLevel.MOD) ? createDeleteButton() : null;
-    const modActions = deleteButton === null ? null : el('section', {
-        className: 'mod-actions',
-        children: [
-            el('h2', {className: 'sidebar-title', children: 'Mod Actions'}),
-            deleteButton,
-        ],
-    });
-
-    const page = el('div', {
-        className: 'layout image-layout',
-        attributes: {tabindex: '-1', 'aria-label': 'Image view'},
-    });
-    const quickTagsToggle = createQuickTagsToggle({session, quickTags, layout: page, status, signal});
-
-    const sidebar = el('aside', {
-        className: 'sidebar image-sidebar',
-        children: [
-            imageNav,
-            el('h2', {className: 'sidebar-title', children: 'Tags'}),
-            tagList.element,
-            ...(ratingControl !== null ? [ratingControl.element] : []),
-            quickTagsToggle,
-            imageDetails.metaSection,
-            ...(modActions !== null ? [modActions] : []),
-        ],
-    });
-    const content = el('section', {
-        className: 'content image-content',
-        children: [status, imageDetails.imageHolder],
+    const workspace = createImageTaggingWorkspace({
+        session,
+        signal,
+        layoutClassName: 'layout image-layout',
+        layoutLabel: 'Image view',
+        sidebarClassName: 'sidebar image-sidebar',
+        contentClassName: 'content image-content',
+        canDownload: Boolean(session?.getUser?.()),
+        sidebarLeading: imageNav,
+        extraHotkeys: {
+            ArrowLeft: handleKeyboard,
+            ArrowRight: handleKeyboard,
+        },
+        isHotkeyBlocked: () => navigationPending,
+        onControlsChanged: ({image}) => {
+            setNavigationDisabled(image === null || navigationPending);
+        },
+        loadImage: (workspace) => loadImage(imageId, workspace, workspace.applyImage),
+        beforeDelete: (image) => findPreviousImageId(image.id),
+        afterDelete: (image, previousId) => navigate(
+            previousId === null ? RoutePath.START_PAGE : `${RoutePath.IMAGE_DISPLAY}?id=${previousId}`,
+            {replace: true},
+        ),
     });
     const sidebarColumn = el('div', {
         className: 'image-sidebar-column',
-        children: [toolbar, sidebar],
+        children: [toolbar, workspace.sidebar],
     });
-    const state = {navigate, imageDetails, tagList, status, signal};
-    page.append(sidebarColumn, content, quickTags.element);
+    workspace.element.prepend(sidebarColumn);
+    void workspace.reload();
 
-    const pageHotkeys = {
-        ArrowLeft: handleKeyboard,
-        ArrowRight: handleKeyboard,
-    };
-    if (deleteButton !== null) {
-        pageHotkeys.Delete = handleKeyboard;
-    }
-    registerViewHotkeys(page, pageHotkeys);
-    queueMicrotask(() => {
-        if (page.isConnected) {
-            page.focus({preventScroll: true});
-        }
-    });
-    refreshControls();
-    loadImage(imageId, state, applyImage);
-
-    return page;
+    return workspace.element;
 
     function createNavButton(className, label, direction) {
         const button = el('button', {
@@ -149,33 +93,6 @@ export function createImageView({
         return button;
     }
 
-    function createDeleteButton() {
-        const button = el('button', {
-            className: 'button button--danger mod-action-delete',
-            attributes: {type: 'button'},
-            children: 'Delete image',
-        });
-        button.addEventListener('click', () => void deleteCurrentImage());
-        return button;
-    }
-
-    /** Applies a freshly loaded image and enables/disables the view controls. */
-    function applyImage(image) {
-        currentImage = image;
-        imageDetails.update(image);
-        tagList.update(image);
-        ratingControl?.update(image);
-        refreshControls();
-    }
-
-    function refreshControls() {
-        setNavigationDisabled(currentImage === null || navigationPending);
-        if (deleteButton !== null) {
-            deleteButton.disabled = currentImage === null;
-            deleteButton.setAttribute('aria-disabled', String(currentImage === null || deletePending));
-        }
-    }
-
     function setNavigationDisabled(disabled) {
         previousButton.disabled = disabled;
         nextButton.disabled = disabled;
@@ -185,32 +102,25 @@ export function createImageView({
         if (shouldIgnoreHotkeyEvent(event)) {
             return;
         }
-
-        // Horizontal arrows change images; leave vertical arrows available for page scrolling.
-        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-            event.preventDefault();
-            if (event.repeat || navigationPending || currentImage === null) {
-                return;
-            }
-            void goToNeighbor(event.key === 'ArrowLeft' ? 'next' : 'previous');
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
             return;
         }
 
-        if (event.key === 'Delete' && deleteButton !== null && currentImage !== null) {
-            event.preventDefault();
-            if (!event.repeat && !navigationPending && !deletePending) {
-                void deleteCurrentImage();
-            }
+        // Horizontal arrows change images; leave vertical arrows available for page scrolling.
+        event.preventDefault();
+        if (event.repeat || navigationPending || workspace.getImage() === null) {
+            return;
         }
+        void goToNeighbor(event.key === 'ArrowLeft' ? 'next' : 'previous');
     }
 
     async function goToNeighbor(direction) {
-        const fromId = currentImage?.id ?? null;
+        const fromId = workspace.getImage()?.id ?? null;
         if (fromId === null || navigationPending) {
             return;
         }
         navigationPending = true;
-        setNavigationDisabled(true);
+        workspace.refreshControls();
         try {
             const data = await get(`${NEIGHBOR_URL}?id=${fromId}&direction=${direction}`, {signal});
             if (signal?.aborted) {
@@ -218,7 +128,7 @@ export function createImageView({
             }
             const neighborId = parseNeighborId(data);
             if (neighborId === null) {
-                showMessage(status, direction === 'next' ? NO_NEXT_MESSAGE : NO_PREVIOUS_MESSAGE, 'info');
+                showMessage(workspace.status, direction === 'next' ? NO_NEXT_MESSAGE : NO_PREVIOUS_MESSAGE, 'info');
                 return;
             }
             navigate(`${RoutePath.IMAGE_DISPLAY}?id=${neighborId}`);
@@ -226,41 +136,11 @@ export function createImageView({
             if (signal?.aborted) {
                 return;
             }
-            showMessage(status, messageForStatus(error?.status ?? 0));
+            showMessage(workspace.status, messageForStatus(error?.status ?? 0));
         } finally {
             navigationPending = false;
             if (!signal?.aborted) {
-                refreshControls();
-            }
-        }
-    }
-
-    async function deleteCurrentImage() {
-        const image = currentImage;
-        if (image === null || deletePending) {
-            return;
-        }
-        deletePending = true;
-        refreshControls();
-        try {
-            const previousId = await findPreviousImageId(image.id);
-            await postJson(`${DELETE_URL}?id=${image.id}`);
-            if (signal?.aborted) {
-                return;
-            }
-            navigate(
-                previousId === null ? RoutePath.START_PAGE : `${RoutePath.IMAGE_DISPLAY}?id=${previousId}`,
-                {replace: true},
-            );
-        } catch (error) {
-            if (signal?.aborted) {
-                return;
-            }
-            showMessage(status, messageForStatus(error?.status ?? 0));
-        } finally {
-            deletePending = false;
-            if (!signal?.aborted) {
-                refreshControls();
+                workspace.refreshControls();
             }
         }
     }

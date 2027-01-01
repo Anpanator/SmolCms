@@ -647,6 +647,24 @@ export async function testTagmeTagEditorIgnoresMetaTagSuggestions() {
     }
 }
 
+export async function testTagmeFocusesItsPageForImmediateHotkeys() {
+    const fetchMock = mockFetch((url) => (
+        url === '/api/tagme/random' ? {status: 200, body: {image: IMAGE}} : quickTagsResponse()
+    ));
+    const restore = useFetch(fetchMock);
+    const view = createTagmeView({session: {getUser: () => null}, query: new URLSearchParams()});
+    const fixture = document.getElementById('test-fixture');
+    fixture.append(view);
+    try {
+        await settle();
+        assertEqual(document.activeElement, view, 'the tagme view should receive focus on navigation');
+        assertEqual(view.getAttribute('tabindex'), '-1', 'the page should be programmatically focusable');
+    } finally {
+        view.remove();
+        restore();
+    }
+}
+
 export async function testTagmeStaleRatingResponseDoesNotOverrideNextImage() {
     const staleResponse = deferred();
     let randomRequests = 0;
