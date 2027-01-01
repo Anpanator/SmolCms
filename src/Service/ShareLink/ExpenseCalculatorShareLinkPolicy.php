@@ -7,6 +7,7 @@ namespace SmolCms\Service\ShareLink;
 use InvalidArgumentException;
 use SmolCms\Data\Constant\ShareLinkPage;
 use SmolCms\Service\DB\ExpenseCalculationEntityService;
+use SmolCms\Service\Validation\PositiveInteger;
 
 readonly class ExpenseCalculatorShareLinkPolicy implements ShareLinkPagePolicy
 {
@@ -31,25 +32,10 @@ readonly class ExpenseCalculatorShareLinkPolicy implements ShareLinkPagePolicy
             return null;
         }
 
-        $value = $parameters['calculation'];
-        if (is_int($value)) {
-            return $value > 0 ? ['calculation' => (string)$value] : null;
-        }
-        if (!is_string($value) || $value === '' || !ctype_digit($value)) {
-            return null;
-        }
-
-        $digits = ltrim($value, '0');
-        if ($digits === '') {
-            return null;
-        }
-        $maximum = (string)PHP_INT_MAX;
-        if (strlen($digits) > strlen($maximum)
-            || (strlen($digits) === strlen($maximum) && strcmp($digits, $maximum) > 0)) {
-            return null;
-        }
-
-        return ['calculation' => $digits];
+        $calculationId = PositiveInteger::tryParse($parameters['calculation']);
+        return $calculationId === null
+            ? null
+            : ['calculation' => (string)$calculationId];
     }
 
     public function ownerCanAccessTarget(int $ownerId, array $normalizedParameters): bool

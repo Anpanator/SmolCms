@@ -19,6 +19,7 @@ class ValidatePageTest extends PropertyValidationAttributeTestCase
         $maxPage = intdiv(PHP_INT_MAX, 25) + 1;
 
         self::assertTrue($this->validate($this->propertyValidationAttribute, '1'));
+        self::assertTrue($this->validate($this->propertyValidationAttribute, '0001'));
         self::assertTrue($this->validate($this->propertyValidationAttribute, (string)$maxPage));
     }
 
@@ -27,8 +28,12 @@ class ValidatePageTest extends PropertyValidationAttributeTestCase
         $maxPage = intdiv(PHP_INT_MAX, 25) + 1;
 
         self::assertFalse($this->validate($this->propertyValidationAttribute, '0'));
+        self::assertFalse($this->validate($this->propertyValidationAttribute, '000'));
         self::assertFalse($this->validate($this->propertyValidationAttribute, '1.5'));
         self::assertFalse($this->validate($this->propertyValidationAttribute, 'abc'));
+        self::assertFalse($this->validate($this->propertyValidationAttribute, ' 1'));
+        self::assertFalse($this->validate($this->propertyValidationAttribute, '1 '));
+        self::assertFalse($this->validate($this->propertyValidationAttribute, 1));
         self::assertFalse($this->validate($this->propertyValidationAttribute, (string)($maxPage + 1)));
     }
 

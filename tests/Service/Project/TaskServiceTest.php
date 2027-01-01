@@ -1025,6 +1025,85 @@ class TaskServiceTest extends FunctionalTestCase
         );
     }
 
+    public function testNormalizationRejectsOverflowWhitespaceAndZeroIdentifiers(): void
+    {
+        $owner = $this->createUserFixture('task-invalid-ids-owner', 'Task Test User');
+        $fixture = $this->createProjectFixture($owner->getId(), 'IVD');
+        $projectId = IdTestUtils::requireId($fixture['project']->getId());
+        $field = $this->createTaskFieldFixture($projectId, 'Summary', ProjectFieldType::TEXT);
+        $fieldId = IdTestUtils::requireId($field->getId());
+        $todoStateId = IdTestUtils::requireId($fixture['states']['TODO']->getId());
+
+        $leadingZeroTask = $this->taskService->createTask(
+            $owner->getId(),
+            'Leading zero IDs',
+            '',
+            5,
+            ['000' . $projectId],
+            fieldValues: ['000' . $fieldId => 'value'],
+            initialStates: ['000' . $projectId => $todoStateId],
+        );
+        self::assertSame($projectId, $leadingZeroTask['projects'][0]['projectId']);
+        self::assertSame([$fieldId => 'value'], $leadingZeroTask['fieldValues']);
+
+        $maximum = (string)PHP_INT_MAX;
+        $overflow = str_repeat('9', strlen($maximum) + 1);
+        foreach ([
+            $overflow,
+            substr($maximum, 0, -1) . '8',
+            ' ' . $projectId,
+            $projectId . ' ',
+            '0',
+            '-1',
+        ] as $invalidProjectId) {
+            $this->assertThrowsValidation(fn() => $this->taskService->createTask(
+                $owner->getId(),
+                'Invalid project ID',
+                '',
+                5,
+                [$invalidProjectId],
+            ));
+        }
+        $this->assertThrowsValidation(fn() => $this->taskService->createTask(
+            $owner->getId(),
+            'Invalid initial state key',
+            '',
+            5,
+            [$projectId],
+            initialStates: [' ' . $projectId => $todoStateId],
+        ));
+        $this->assertThrowsValidation(fn() => $this->taskService->createTask(
+            $owner->getId(),
+            'Invalid initial state value',
+            '',
+            5,
+            [$projectId],
+            initialStates: [$projectId => $overflow],
+        ));
+        foreach ([$overflow, ' ' . $fieldId, $fieldId . ' ', '0', '-1'] as $invalidFieldId) {
+            $this->assertThrowsValidation(fn() => $this->taskService->updateTask(
+                $owner->getId(),
+                $leadingZeroTask['id'],
+                1,
+                null,
+                null,
+                null,
+                [$invalidFieldId => 'value'],
+            ));
+        }
+        foreach ([
+            ['page' => $overflow],
+            ['perPage' => $overflow],
+            ['page' => '0'],
+            ['perPage' => '000'],
+        ] as $invalidPagination) {
+            $this->assertThrowsValidation(fn() => $this->taskService->search(
+                $owner->getId(),
+                $invalidPagination,
+            ));
+        }
+    }
+
     public function testSearchFiltersAndPagination(): void
     {
         $owner = $this->createUserFixture('task-search-owner', 'Task Test User');

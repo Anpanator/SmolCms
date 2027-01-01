@@ -30,6 +30,15 @@ class ValidateIntegerStringTest extends PropertyValidationAttributeTestCase
         self::assertFalse($this->validate($this->propertyValidationAttribute, '1.5'));
         self::assertFalse($this->validate($this->propertyValidationAttribute, '11'));
         self::assertFalse($this->validate($this->propertyValidationAttribute, '999999999999999999999999'));
+        self::assertFalse($this->validate($this->propertyValidationAttribute, '000' . PHP_INT_MAX . '0'));
+    }
+
+    public function testValidateRejectsWhitespaceAndJsonIntegerValues(): void
+    {
+        self::assertFalse($this->validate($this->propertyValidationAttribute, ' 10'));
+        self::assertFalse($this->validate($this->propertyValidationAttribute, '10 '));
+        self::assertFalse($this->validate($this->propertyValidationAttribute, '00010 '));
+        self::assertFalse($this->validate($this->propertyValidationAttribute, 10));
     }
 
     public function testGetErrorMessageDescribesConfiguredBounds(): void

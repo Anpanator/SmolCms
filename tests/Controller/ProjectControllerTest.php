@@ -240,6 +240,23 @@ class ProjectControllerTest extends FunctionalTestCase
         }
     }
 
+    public function testWhitespacePaddedIdsAreRejectedAndLeadingZerosAreAccepted(): void
+    {
+        $this->loginUser('project-controller-id-shape', 'ID Shape');
+        $created = $this->createProject('id-shape-project', 'IDS');
+        $projectId = $created['project']['id'];
+
+        self::assertSame(
+            HttpStatus::OK,
+            $this->simulateApiRequest(HttpMethod::GET, '/api/projects/000' . $projectId)->getStatus(),
+        );
+        foreach ([' ' . $projectId, ' ' . $projectId . '/board'] as $path) {
+            $response = $this->simulateApiRequest(HttpMethod::GET, '/api/projects/' . $path);
+            self::assertSame(HttpStatus::NOT_FOUND, $response->getStatus(), $path);
+            self::assertNull($response->getContent(), $path);
+        }
+    }
+
     public function testRenameChangesOnlyTheName(): void
     {
         $this->loginUser('project-controller-rename', 'Project Renamer');

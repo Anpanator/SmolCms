@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace SmolCms\Data\Request\Project\Attribute;
 
 use Attribute;
+use SmolCms\Service\Project\TaskProjectId;
 use SmolCms\Service\Validation\Attribute\PropertyValidationAttribute;
+use SmolCms\Service\Validation\PositiveInteger;
 use SmolCms\Service\Validation\ValidationContext;
 
 /**
@@ -16,44 +18,20 @@ use SmolCms\Service\Validation\ValidationContext;
 #[Attribute(Attribute::TARGET_PROPERTY)]
 final readonly class ValidateTaskIdentifier implements PropertyValidationAttribute
 {
-    private const string PROJECT_ID_PATTERN = '/^([A-Z][A-Z0-9]{0,9})-([1-9][0-9]*)$/Di';
-
     public function validate(mixed $value, ValidationContext $context): bool
     {
         if ($value === null) {
             return true;
         }
-        if (is_int($value)) {
-            return $value > 0;
-        }
-        if (!is_string($value) || $value === '') {
-            return false;
-        }
-        if (ctype_digit($value)) {
-            return self::isPositiveSafeDecimal($value);
-        }
-        if (preg_match(self::PROJECT_ID_PATTERN, $value, $matches) !== 1) {
-            return false;
+        if (PositiveInteger::tryParse($value) !== null) {
+            return true;
         }
 
-        return self::isPositiveSafeDecimal($matches[2]);
+        return is_string($value) && TaskProjectId::isValid($value);
     }
 
     public function getErrorMessage(): string
     {
         return 'Value must be a positive numeric task ID or canonical Project ID.';
-    }
-
-    private static function isPositiveSafeDecimal(string $digits): bool
-    {
-        $normalized = ltrim($digits, '0');
-        if ($normalized === '') {
-            return false;
-        }
-        $maximum = (string)PHP_INT_MAX;
-        $lengthComparison = strlen($normalized) <=> strlen($maximum);
-
-        return $lengthComparison < 0
-            || ($lengthComparison === 0 && strcmp($normalized, $maximum) <= 0);
     }
 }

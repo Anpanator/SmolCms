@@ -51,6 +51,10 @@ class ExpenseCalculatorShareLinkPolicyTest extends FunctionalTestCase
             'canonical string' => [['calculation' => '5'], ['calculation' => '5']],
             'integer value' => [['calculation' => 5], ['calculation' => '5']],
             'leading zeros' => [['calculation' => '0005'], ['calculation' => '5']],
+            'leading zeros at max' => [
+                ['calculation' => '000' . PHP_INT_MAX],
+                ['calculation' => (string)PHP_INT_MAX],
+            ],
             'php int max string' => [
                 ['calculation' => (string)PHP_INT_MAX],
                 ['calculation' => (string)PHP_INT_MAX],

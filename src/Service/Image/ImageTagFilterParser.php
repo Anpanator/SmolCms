@@ -11,6 +11,7 @@ use SmolCms\Data\Constant\MetaTag;
 use SmolCms\Data\Constant\MetaTagComparison;
 use SmolCms\Service\Tag\TagName;
 use SmolCms\Service\Validation\CalendarDate;
+use SmolCms\Service\Validation\PositiveInteger;
 
 /**
  * Parses the comma-separated image-list tag search into regular tag filters and
@@ -124,31 +125,10 @@ final readonly class ImageTagFilterParser
         return match ($metaTag) {
             MetaTag::RATING => ImageRating::tryFrom(mb_convert_case($value, MB_CASE_FOLD, 'UTF-8')),
             MetaTag::ORIENTATION => ImageOrientation::tryFrom(mb_convert_case($value, MB_CASE_FOLD, 'UTF-8')),
-            MetaTag::ID => self::parseInteger($value, positive: true),
-            MetaTag::WIDTH, MetaTag::HEIGHT => self::parseInteger($value, positive: false),
+            MetaTag::ID => PositiveInteger::tryParse($value),
+            MetaTag::WIDTH, MetaTag::HEIGHT => PositiveInteger::tryParseNonNegative($value),
             MetaTag::DATE => self::parseDate($value),
         };
-    }
-
-    private static function parseInteger(string $value, bool $positive): ?int
-    {
-        if ($value === '' || !ctype_digit($value)) {
-            return null;
-        }
-        $digits = ltrim($value, '0');
-        if ($digits === '') {
-            return $positive ? null : 0;
-        }
-        $maximum = (string)PHP_INT_MAX;
-        if (strlen($digits) > strlen($maximum)
-            || (strlen($digits) === strlen($maximum) && strcmp($digits, $maximum) > 0)) {
-            return null;
-        }
-        $number = (int)$digits;
-        if ($positive && $number < 1) {
-            return null;
-        }
-        return $number;
     }
 
     private static function parseDate(string $value): ?string

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\Validation\Attribute;
 
 use Attribute;
+use SmolCms\Service\Validation\PositiveInteger;
 use SmolCms\Service\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY)]
@@ -21,24 +22,16 @@ final readonly class ValidateIntegerString implements PropertyValidationAttribut
         if ($value === null) {
             return true;
         }
-        if (!is_string($value) || $value === '' || !ctype_digit($value)) {
+        if (!is_string($value)) {
             return false;
         }
+        $parsed = PositiveInteger::tryParseNonNegative($value);
 
-        $digits = ltrim($value, '0');
-        $digits = $digits === '' ? '0' : $digits;
-
-        return self::compareUnsignedIntegers($digits, (string)$this->min) >= 0
-            && self::compareUnsignedIntegers($digits, (string)$this->max) <= 0;
+        return $parsed !== null && $parsed >= $this->min && $parsed <= $this->max;
     }
 
     public function getErrorMessage(): string
     {
         return "Value must be an integer string between {$this->min} and {$this->max}.";
-    }
-
-    private static function compareUnsignedIntegers(string $left, string $right): int
-    {
-        return (strlen($left) <=> strlen($right)) ?: strcmp($left, $right);
     }
 }

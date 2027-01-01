@@ -12,6 +12,7 @@ use SmolCms\Data\Constant\ExpenseSummaryView;
 use SmolCms\Data\Constant\ExpenseTransactionType;
 use SmolCms\Service\Validation\CalendarDate;
 use SmolCms\Service\Validation\EnumValue;
+use SmolCms\Service\Validation\PositiveInteger;
 
 /**
  * Single rule set for expense calculator transactions, recurrences, and summary
@@ -258,22 +259,9 @@ final class ExpenseCalculatorRules
 
     public static function tryParseIntegerValue(mixed $value): ?int
     {
-        if (is_int($value)) {
-            return $value;
-        }
-        if (!is_string($value) || $value === '' || !ctype_digit($value)) {
-            return null;
-        }
-        $digits = ltrim($value, '0');
-        if ($digits === '') {
-            return 0;
-        }
-        $maximum = (string)PHP_INT_MAX;
-        $comparison = strlen($digits) <=> strlen($maximum);
-        if ($comparison > 0 || ($comparison === 0 && strcmp($digits, $maximum) > 0)) {
-            return null;
-        }
-        return (int)$digits;
+        return is_int($value)
+            ? $value
+            : PositiveInteger::tryParseNonNegative($value);
     }
 
     public static function isValidYear(int $year): bool

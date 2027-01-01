@@ -9,6 +9,7 @@ use SmolCms\Data\Persistence\ProjectTaskFieldEntity;
 use SmolCms\Exception\BadRequestException;
 use SmolCms\Service\DB\ProjectTaskFieldEntityService;
 use SmolCms\Service\Validation\CalendarDate;
+use SmolCms\Service\Validation\PositiveInteger;
 
 /**
  * Normalizes custom-field filter values against one project's field
@@ -65,17 +66,8 @@ readonly class ProjectTaskFieldFilterService
 
     private static function normalizeFieldId(int|string $value): int
     {
-        if (is_int($value) && $value > 0) {
-            return $value;
-        }
-        if (is_string($value)) {
-            $value = trim($value);
-            if ($value !== '' && ctype_digit($value) && (int)$value > 0) {
-                return (int)$value;
-            }
-        }
-
-        throw new BadRequestException('Field filters must use positive integer field IDs.');
+        return PositiveInteger::tryParse($value)
+            ?? throw new BadRequestException('Field filters must use positive integer field IDs.');
     }
 
     private static function normalizeValue(ProjectTaskFieldEntity $field, mixed $value): ?string

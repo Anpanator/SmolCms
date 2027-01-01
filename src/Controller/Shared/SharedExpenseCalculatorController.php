@@ -12,6 +12,7 @@ use SmolCms\Data\Response\JsonResponse;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\ExpenseCalculator\ExpenseCalculatorService;
 use SmolCms\Service\ShareLink\ShareLinkAccessService;
+use SmolCms\Service\Validation\PositiveInteger;
 
 /**
  * Public, read-only Expense Calculator endpoints reached through signed share
@@ -43,7 +44,7 @@ readonly class SharedExpenseCalculatorController
         if ($resolved === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
-        $calculationId = self::parsePositiveId($resolved->parameters['calculation'] ?? '');
+        $calculationId = PositiveInteger::tryParse($resolved->parameters['calculation'] ?? '');
         if ($calculationId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -79,7 +80,7 @@ readonly class SharedExpenseCalculatorController
         if ($resolved === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
-        $calculationId = self::parsePositiveId($resolved->parameters['calculation'] ?? '');
+        $calculationId = PositiveInteger::tryParse($resolved->parameters['calculation'] ?? '');
         if ($calculationId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -95,23 +96,5 @@ readonly class SharedExpenseCalculatorController
         return $summary === null
             ? new Response(HttpStatus::NOT_FOUND)
             : new JsonResponse($summary);
-    }
-
-    private static function parsePositiveId(string $value): ?int
-    {
-        if ($value === '' || !ctype_digit($value)) {
-            return null;
-        }
-        $digits = ltrim($value, '0');
-        if ($digits === '') {
-            return null;
-        }
-        $maximum = (string)PHP_INT_MAX;
-        $comparison = strlen($digits) <=> strlen($maximum);
-        if ($comparison > 0 || ($comparison === 0 && strcmp($digits, $maximum) > 0)) {
-            return null;
-        }
-
-        return (int)$digits;
     }
 }

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\Core\CliCommand;
 
+use SmolCms\Service\Validation\PositiveInteger;
+
 /**
  * Shared parsing helpers for positional CLI arguments.
  */
@@ -30,19 +32,7 @@ final class CliArgumentParser
      */
     public static function positiveInteger(mixed $raw): ?int
     {
-        if (!is_string($raw) || $raw === '' || !ctype_digit($raw)) {
-            return null;
-        }
-        $digits = ltrim($raw, '0');
-        if ($digits === '') {
-            return null;
-        }
-        $maximum = (string)PHP_INT_MAX;
-        if (strlen($digits) > strlen($maximum)
-            || (strlen($digits) === strlen($maximum) && strcmp($digits, $maximum) > 0)) {
-            return null;
-        }
-        return (int)$digits;
+        return is_string($raw) ? PositiveInteger::tryParse($raw) : null;
     }
 
     /**

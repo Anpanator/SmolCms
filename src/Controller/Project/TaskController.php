@@ -25,6 +25,7 @@ use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\OpenApi\Attribute\OpenApiProperty;
 use SmolCms\Service\Project\TaskCommentService;
 use SmolCms\Service\Project\TaskService;
+use SmolCms\Service\Validation\PositiveInteger;
 
 readonly class TaskController
 {
@@ -249,7 +250,7 @@ readonly class TaskController
     ): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $projectId = self::parsePositiveInt($projectId);
+        $projectId = PositiveInteger::tryParse($projectId);
         $taskId = $this->taskService->resolveTaskId($actor->id, $taskId);
         if ($projectId === null || $taskId === null) {
             return new Response(HttpStatus::NOT_FOUND);
@@ -319,7 +320,7 @@ readonly class TaskController
     {
         $actor = $this->requestIdentityService->requireUserData();
         $taskId = $this->taskService->resolveTaskId($actor->id, $taskId);
-        $commentId = self::parsePositiveInt($commentId);
+        $commentId = PositiveInteger::tryParse($commentId);
         if ($taskId === null || $commentId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -346,7 +347,7 @@ readonly class TaskController
     {
         $actor = $this->requestIdentityService->requireUserData();
         $taskId = $this->taskService->resolveTaskId($actor->id, $taskId);
-        $commentId = self::parsePositiveInt($commentId);
+        $commentId = PositiveInteger::tryParse($commentId);
         if ($taskId === null || $commentId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -372,7 +373,7 @@ readonly class TaskController
     {
         $actor = $this->requestIdentityService->requireUserData();
         $taskId = $this->taskService->resolveTaskId($actor->id, $taskId);
-        $commentId = self::parsePositiveInt($commentId);
+        $commentId = PositiveInteger::tryParse($commentId);
         if ($taskId === null || $commentId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -380,23 +381,5 @@ readonly class TaskController
         return ActionResultResponse::fromResult(
             $this->taskCommentService->deleteComment($actor->id, $taskId, $commentId),
         );
-    }
-
-    private static function parsePositiveInt(string $value): ?int
-    {
-        if ($value === '' || !ctype_digit($value)) {
-            return null;
-        }
-        $digits = ltrim($value, '0');
-        if ($digits === '') {
-            return null;
-        }
-        $maximum = (string)PHP_INT_MAX;
-        $lengthComparison = strlen($digits) <=> strlen($maximum);
-        if ($lengthComparison > 0 || ($lengthComparison === 0 && strcmp($digits, $maximum) > 0)) {
-            return null;
-        }
-
-        return (int)$digits;
     }
 }

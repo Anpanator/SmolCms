@@ -39,6 +39,8 @@ class ValidateTaskIdentifierTest extends PropertyValidationAttributeTestCase
             '-1',
             '1.5',
             ' 5',
+            '5 ',
+            "5\n",
             'abc',
             'SMC-',
             'SMC-0',

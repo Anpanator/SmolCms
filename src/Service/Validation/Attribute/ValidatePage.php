@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\Validation\Attribute;
 
 use Attribute;
+use SmolCms\Service\Validation\PositiveInteger;
 use SmolCms\Service\Validation\ValidationContext;
 
 #[Attribute(Attribute::TARGET_PROPERTY)]
@@ -19,19 +20,15 @@ final readonly class ValidatePage implements PropertyValidationAttribute
         if ($value === null) {
             return true;
         }
-        if (!is_string($value) || $value === '' || !ctype_digit($value)) {
+        if (!is_string($value)) {
+            return false;
+        }
+        $page = PositiveInteger::tryParse($value);
+        if ($page === null) {
             return false;
         }
 
-        $digits = ltrim($value, '0');
-        if ($digits === '') {
-            return false;
-        }
-
-        $maxPage = (string)(intdiv(PHP_INT_MAX, $this->itemsPerPage) + 1);
-        $lengthComparison = strlen($digits) <=> strlen($maxPage);
-        return $lengthComparison < 0
-            || ($lengthComparison === 0 && strcmp($digits, $maxPage) <= 0);
+        return $page - 1 <= intdiv(PHP_INT_MAX, $this->itemsPerPage);
     }
 
     public function getErrorMessage(): string

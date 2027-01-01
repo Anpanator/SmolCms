@@ -24,6 +24,7 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\Project\ProjectService;
+use SmolCms\Service\Validation\PositiveInteger;
 
 /**
  * Project management endpoints. Every action requires an authenticated NOVICE
@@ -68,7 +69,7 @@ readonly class ProjectController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function getAction(EmptyRequest $request, $projectId): Response
     {
-        $id = self::parseId((string)$projectId);
+        $id = PositiveInteger::tryParse((string)$projectId);
         if ($id === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -83,7 +84,7 @@ readonly class ProjectController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function updateAction(ProjectRenameRequest $request, $projectId): Response
     {
-        $id = self::parseId((string)$projectId);
+        $id = PositiveInteger::tryParse((string)$projectId);
         if ($id === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -98,7 +99,7 @@ readonly class ProjectController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function addMemberAction(ProjectMemberRequest $request, $projectId): Response
     {
-        $id = self::parseId((string)$projectId);
+        $id = PositiveInteger::tryParse((string)$projectId);
         if ($id === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -113,7 +114,7 @@ readonly class ProjectController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function removeMemberAction(ProjectMemberRequest $request, $projectId): Response
     {
-        $id = self::parseId((string)$projectId);
+        $id = PositiveInteger::tryParse((string)$projectId);
         if ($id === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -127,7 +128,7 @@ readonly class ProjectController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function transferAction(ProjectMemberRequest $request, $projectId): Response
     {
-        $id = self::parseId((string)$projectId);
+        $id = PositiveInteger::tryParse((string)$projectId);
         if ($id === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -142,7 +143,7 @@ readonly class ProjectController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function getStatesAction(EmptyRequest $request, $projectId): Response
     {
-        $id = self::parseId((string)$projectId);
+        $id = PositiveInteger::tryParse((string)$projectId);
         if ($id === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -157,7 +158,7 @@ readonly class ProjectController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function createStateAction(ProjectStateCreateRequest $request, $projectId): Response
     {
-        $id = self::parseId((string)$projectId);
+        $id = PositiveInteger::tryParse((string)$projectId);
         if ($id === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -178,7 +179,7 @@ readonly class ProjectController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function removeStateAction(ProjectStateRemoveRequest $request, $projectId): Response
     {
-        $id = self::parseId((string)$projectId);
+        $id = PositiveInteger::tryParse((string)$projectId);
         if ($id === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -196,7 +197,7 @@ readonly class ProjectController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function createFieldAction(ProjectFieldCreateRequest $request, $projectId): Response
     {
-        $id = self::parseId((string)$projectId);
+        $id = PositiveInteger::tryParse((string)$projectId);
         if ($id === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -219,8 +220,8 @@ readonly class ProjectController
         $projectId,
         $fieldId,
     ): Response {
-        $id = self::parseId((string)$projectId);
-        $parsedFieldId = self::parseId((string)$fieldId);
+        $id = PositiveInteger::tryParse((string)$projectId);
+        $parsedFieldId = PositiveInteger::tryParse((string)$fieldId);
         if ($id === null || $parsedFieldId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -241,7 +242,7 @@ readonly class ProjectController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function removeFieldAction(ProjectFieldRemoveRequest $request, $projectId): Response
     {
-        $id = self::parseId((string)$projectId);
+        $id = PositiveInteger::tryParse((string)$projectId);
         if ($id === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -258,7 +259,7 @@ readonly class ProjectController
     #[Authenticated(AccessLevel::NOVICE, apiEnabled: true)]
     public function getBoardAction(ProjectBoardRequest $request, $projectId): Response
     {
-        $id = self::parseId((string)$projectId);
+        $id = PositiveInteger::tryParse((string)$projectId);
         if ($id === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -282,25 +283,6 @@ readonly class ProjectController
     private function actorId(): int
     {
         return $this->requestIdentityService->requireUserData()->id;
-    }
-
-    private static function parseId(string $value): ?int
-    {
-        $value = trim($value);
-        if ($value === '' || !ctype_digit($value)) {
-            return null;
-        }
-        $digits = ltrim($value, '0');
-        if ($digits === '') {
-            return null;
-        }
-        $maximum = (string)PHP_INT_MAX;
-        $lengthComparison = strlen($digits) <=> strlen($maximum);
-        if ($lengthComparison > 0 || ($lengthComparison === 0 && strcmp($digits, $maximum) > 0)) {
-            return null;
-        }
-
-        return (int)$digits;
     }
 
     private static function toBoolean(bool|int|string|null $value, bool $default = false): bool

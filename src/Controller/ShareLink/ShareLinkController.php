@@ -15,6 +15,7 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\ShareLink\ShareLinkService;
+use SmolCms\Service\Validation\PositiveInteger;
 
 /**
  * Session-authenticated management of the current user's share links. Path IDs
@@ -60,7 +61,7 @@ readonly class ShareLinkController
     public function deleteAction(EmptyRequest $request, $shareLinkId): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $shareLinkId = self::parsePositiveId((string)$shareLinkId);
+        $shareLinkId = PositiveInteger::tryParse((string)$shareLinkId);
         if ($shareLinkId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -68,23 +69,5 @@ readonly class ShareLinkController
         return ActionResultResponse::fromResult(
             $this->shareLinkService->deleteForOwner($actor->id, $shareLinkId),
         );
-    }
-
-    private static function parsePositiveId(string $value): ?int
-    {
-        if ($value === '' || !ctype_digit($value)) {
-            return null;
-        }
-        $digits = ltrim($value, '0');
-        if ($digits === '') {
-            return null;
-        }
-        $maximum = (string)PHP_INT_MAX;
-        $comparison = strlen($digits) <=> strlen($maximum);
-        if ($comparison > 0 || ($comparison === 0 && strcmp($digits, $maximum) > 0)) {
-            return null;
-        }
-
-        return (int)$digits;
     }
 }

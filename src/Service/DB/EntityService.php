@@ -13,6 +13,7 @@ use ReflectionNamedType;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Exception\PersistenceException;
 use SmolCms\Service\Core\CaseConverter;
+use SmolCms\Service\Validation\PositiveInteger;
 use Throwable;
 
 /**
@@ -317,24 +318,12 @@ abstract readonly class EntityService
 
     /**
      * Parses a user-supplied decimal id search term. Leading zeros are normal,
-     * and values that overflow a PHP integer are rejected instead of wrapping.
+     * zero is allowed for id search filters, and values that overflow a PHP
+     * integer are rejected instead of wrapping.
      */
     protected static function parseNumericId(string $value): ?int
     {
-        if (!ctype_digit($value)) {
-            return null;
-        }
-
-        $digits = ltrim($value, '0');
-        if ($digits === '') {
-            return 0;
-        }
-        $maximum = (string)PHP_INT_MAX;
-        if (strlen($digits) > strlen($maximum)
-            || (strlen($digits) === strlen($maximum) && strcmp($digits, $maximum) > 0)) {
-            return null;
-        }
-        return (int)$digits;
+        return PositiveInteger::tryParseNonNegative($value);
     }
 
     /**

@@ -34,6 +34,7 @@ use SmolCms\Service\DB\TaskDependencyEntityService;
 use SmolCms\Service\DB\TaskEntityService;
 use SmolCms\Service\DB\TaskFieldValueEntityService;
 use SmolCms\Service\Validation\CalendarDate;
+use SmolCms\Service\Validation\PositiveInteger;
 use Throwable;
 
 /**
@@ -54,7 +55,6 @@ readonly class TaskService extends EntityService
     private const int DEFAULT_PER_PAGE = 25;
     private const int MAX_PER_PAGE = 100;
     private const int MAX_PAGE = 1_000_000_000;
-    private const string PROJECT_ID_PATTERN = '/^([A-Z][A-Z0-9]{0,9})-([1-9][0-9]*)$/Di';
 
     public function __construct(
         PDO                              $pdo,
@@ -228,13 +228,10 @@ readonly class TaskService extends EntityService
     public function resolveTaskId(int $actorId, int|string $taskIdentifier): ?int
     {
         if (is_int($taskIdentifier)) {
-            return $taskIdentifier > 0 ? $taskIdentifier : null;
+            return PositiveInteger::tryParse($taskIdentifier);
         }
-        $numericTaskId = self::parseNumericId($taskIdentifier);
-        if ($numericTaskId !== null) {
-            return $numericTaskId > 0 ? $numericTaskId : null;
-        }
-        return $this->getTaskIdByProjectId($actorId, $taskIdentifier);
+        $numericTaskId = PositiveInteger::tryParse($taskIdentifier);
+        return $numericTaskId ?? $this->getTaskIdByProjectId($actorId, $taskIdentifier);
     }
 
     /**
@@ -711,7 +708,7 @@ readonly class TaskService extends EntityService
      */
     private function resolveVisibleTaskByProjectId(int $actorId, string $projectIdValue): ?array
     {
-        if (self::parseProjectIdSequence($projectIdValue) === null) {
+        if (!TaskProjectId::isValid($projectIdValue)) {
             return null;
         }
 
@@ -1373,15 +1370,6 @@ readonly class TaskService extends EntityService
         return array_values($normalized);
     }
 
-    private static function parseProjectIdSequence(string $projectIdValue): ?int
-    {
-        if (preg_match(self::PROJECT_ID_PATTERN, $projectIdValue, $matches) !== 1) {
-            return null;
-        }
-        $sequence = self::parseNumericId($matches[2]);
-        return $sequence !== null && $sequence > 0 ? $sequence : null;
-    }
-
     /** @param array<int|string, mixed> $taskIdentifiers @return list<int> */
     private function normalizeTaskIdentifiers(int $actorId, array $taskIdentifiers, string $name): array
     {
@@ -1395,25 +1383,14 @@ readonly class TaskService extends EntityService
 
     private function normalizeTaskIdentifier(int $actorId, mixed $identifier, string $name): int
     {
-        if (is_int($identifier)) {
-            if ($identifier > 0) {
-                return $identifier;
-            }
-            throw new ProjectTaskValidationException("$name must contain positive task IDs or Project IDs.");
-        }
-        if (!is_string($identifier) || $identifier === '') {
-            throw new ProjectTaskValidationException("$name must contain positive task IDs or Project IDs.");
-        }
-        $numericTaskId = self::parseNumericId(trim($identifier));
+        $numericTaskId = PositiveInteger::tryParse($identifier);
         if ($numericTaskId !== null) {
-            if ($numericTaskId > 0) {
-                return $numericTaskId;
-            }
+            return $numericTaskId;
+        }
+        if (!is_string($identifier) || !TaskProjectId::isValid($identifier)) {
             throw new ProjectTaskValidationException("$name must contain positive task IDs or Project IDs.");
         }
-        if (self::parseProjectIdSequence($identifier) === null) {
-            throw new ProjectTaskValidationException("$name must contain positive task IDs or Project IDs.");
-        }
+
         return $this->getTaskIdByProjectId($actorId, $identifier)
             ?? throw new ProjectTaskNotFoundException('Task not found.');
     }
@@ -1442,19 +1419,8 @@ readonly class TaskService extends EntityService
 
     private function normalizePositiveId(mixed $value, string $name): int
     {
-        if (is_int($value) && $value > 0) {
-            return $value;
-        }
-        if (is_string($value)) {
-            $value = trim($value);
-            if ($value !== '' && ctype_digit($value)) {
-                $intValue = (int)$value;
-                if ($intValue > 0) {
-                    return $intValue;
-                }
-            }
-        }
-        throw new ProjectTaskValidationException("$name must contain positive integers.");
+        return PositiveInteger::tryParse($value)
+            ?? throw new ProjectTaskValidationException("$name must contain positive integers.");
     }
 
     private function normalizeFieldId(int|string $fieldId): int
@@ -1534,13 +1500,9 @@ readonly class TaskService extends EntityService
         if ($value === null || $value === '') {
             return 1;
         }
-        if (!is_int($value) && !(is_string($value) && ctype_digit($value))) {
-            throw new ProjectTaskValidationException('page must be a positive integer.');
-        }
-        $page = (int)$value;
-        if ($page < 1) {
-            throw new ProjectTaskValidationException('page must be a positive integer.');
-        }
+        $page = PositiveInteger::tryParse($value)
+            ?? throw new ProjectTaskValidationException('page must be a positive integer.');
+
         return min($page, self::MAX_PAGE);
     }
 
@@ -1549,13 +1511,9 @@ readonly class TaskService extends EntityService
         if ($value === null || $value === '') {
             return self::DEFAULT_PER_PAGE;
         }
-        if (!is_int($value) && !(is_string($value) && ctype_digit($value))) {
-            throw new ProjectTaskValidationException('perPage must be a positive integer.');
-        }
-        $perPage = (int)$value;
-        if ($perPage < 1) {
-            throw new ProjectTaskValidationException('perPage must be a positive integer.');
-        }
+        $perPage = PositiveInteger::tryParse($value)
+            ?? throw new ProjectTaskValidationException('perPage must be a positive integer.');
+
         return min($perPage, self::MAX_PER_PAGE);
     }
 

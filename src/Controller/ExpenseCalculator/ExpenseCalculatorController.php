@@ -17,6 +17,7 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Attribute\Authenticated;
 use SmolCms\Service\Core\Authentication\RequestIdentityService;
 use SmolCms\Service\ExpenseCalculator\ExpenseCalculatorService;
+use SmolCms\Service\Validation\PositiveInteger;
 
 /**
  * Session-authenticated expense calculator endpoints. Path IDs are untyped
@@ -60,7 +61,7 @@ readonly class ExpenseCalculatorController
     public function getCalculationAction(EmptyRequest $request, $calculationId): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $calculationId = self::parsePositiveId((string)$calculationId);
+        $calculationId = PositiveInteger::tryParse((string)$calculationId);
         if ($calculationId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -74,7 +75,7 @@ readonly class ExpenseCalculatorController
     public function createTransactionAction(TransactionInputRequest $request, $calculationId): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $calculationId = self::parsePositiveId((string)$calculationId);
+        $calculationId = PositiveInteger::tryParse((string)$calculationId);
         if ($calculationId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -95,8 +96,8 @@ readonly class ExpenseCalculatorController
         $transactionId,
     ): Response {
         $actor = $this->requestIdentityService->requireUserData();
-        $calculationId = self::parsePositiveId((string)$calculationId);
-        $transactionId = self::parsePositiveId((string)$transactionId);
+        $calculationId = PositiveInteger::tryParse((string)$calculationId);
+        $transactionId = PositiveInteger::tryParse((string)$transactionId);
         if ($calculationId === null || $transactionId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -115,8 +116,8 @@ readonly class ExpenseCalculatorController
     public function deleteTransactionAction(EmptyRequest $request, $calculationId, $transactionId): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $calculationId = self::parsePositiveId((string)$calculationId);
-        $transactionId = self::parsePositiveId((string)$transactionId);
+        $calculationId = PositiveInteger::tryParse((string)$calculationId);
+        $transactionId = PositiveInteger::tryParse((string)$transactionId);
         if ($calculationId === null || $transactionId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -134,7 +135,7 @@ readonly class ExpenseCalculatorController
     public function getSummaryAction(SummaryRequest $request, $calculationId): Response
     {
         $actor = $this->requestIdentityService->requireUserData();
-        $calculationId = self::parsePositiveId((string)$calculationId);
+        $calculationId = PositiveInteger::tryParse((string)$calculationId);
         if ($calculationId === null) {
             return new Response(HttpStatus::NOT_FOUND);
         }
@@ -167,23 +168,5 @@ readonly class ExpenseCalculatorController
             'startDate' => $request->startDate,
             'endDate' => $request->endDate,
         ];
-    }
-
-    private static function parsePositiveId(string $value): ?int
-    {
-        if ($value === '' || !ctype_digit($value)) {
-            return null;
-        }
-        $digits = ltrim($value, '0');
-        if ($digits === '') {
-            return null;
-        }
-        $maximum = (string)PHP_INT_MAX;
-        $comparison = strlen($digits) <=> strlen($maximum);
-        if ($comparison > 0 || ($comparison === 0 && strcmp($digits, $maximum) > 0)) {
-            return null;
-        }
-
-        return (int)$digits;
     }
 }
