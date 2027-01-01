@@ -54,11 +54,11 @@ the identity exists only for the request.
 
 API keys are created or replaced only while signed in at `WIZARD` level through
 `POST /api/profile/api-key` (returns `201` with the plaintext once) and deleted
-through `DELETE /api/profile/api-key`. When the user has an enrolled WebAuthn
-second factor, these operations require a fresh single-use re-authentication
-confirmation (`428` otherwise); users without an enrolled second factor retain
-the existing authorized session behavior. Regeneration replaces the previous key
-immediately, so each user has at most one key.
+through `DELETE /api/profile/api-key`. These operations always require a fresh
+single-use re-authentication confirmation (`428` otherwise): WebAuthn step-up
+when the user has an enrolled second factor, and password-only re-authentication
+otherwise. Regeneration replaces the previous key immediately, so each user has
+at most one key.
 
 === Authentication failures
 

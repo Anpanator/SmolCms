@@ -281,11 +281,11 @@ confirms, warns when removing the last key, and treats `404` as already
 deleted. Registration and deletion run through `executeWithReauth()`, retry
 once after a `428` prompt, and show user-safe errors for invalid, duplicate,
 cancelled, or unsupported ceremonies and discard stale responses. API-key
-generation, rotation, and deletion use the same helper when the server requests
-step-up re-authentication; users without an enrolled second factor retain their
-authorized operation without a prompt. Profile Save retries failed profile data
-and API-key status loads while API-key actions stay disabled until the key status
-is known. Expense Calculator uses
+generation, rotation, and deletion use the same helper: enrolled users complete
+WebAuthn step-up, while users without an enrolled second factor complete the
+password-only re-authentication prompt before the mutation retries. Profile Save
+retries failed profile data and API-key status loads while API-key actions stay
+disabled until the key status is known. Expense Calculator uses
 the shared sidebar layout with a calculation sidebar, main workspace, and
 permanent right actions sidebar; like Projects, its Tools navigation entry is
 visible to users with `NOVICE` access or higher.

@@ -206,6 +206,7 @@ class TextSafetyFunctionalTest extends FunctionalTestCase
         self::assertSame(['theme' => 'dark'], $this->decode($theme));
         self::assertSame('dark', $this->userService->findOneById($userId)?->getTheme());
 
+        $this->sessionService->setWebAuthnReauthConfirmation($userId);
         $keyResponse = $this->simulateApiRequest(HttpMethod::POST, '/api/profile/api-key', []);
         self::assertSame(HttpStatus::CREATED, $keyResponse->getStatus());
         $apiKey = $this->decode($keyResponse)['apiKey'];

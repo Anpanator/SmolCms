@@ -263,8 +263,9 @@ missing, expired, consumed, or wrong-user confirmation returns an empty `428
 Precondition Required`. Each confirmation authorizes at most one successful
 mutation. Confirmations are also cleared by logout, user changes, and session
 security invalidation. API-key generation, rotation/replacement, and deletion
-use this gate only when the user has an enrolled WebAuthn second factor; without
-one, their existing authorized session behavior does not require a confirmation.
+always use the applicable gate: fresh WebAuthn step-up when the user has an
+enrolled second factor, and password-only re-authentication otherwise. Missing,
+invalid, expired, or reused applicable confirmations reject without mutation.
 
 === Frontend re-authentication prompt
 

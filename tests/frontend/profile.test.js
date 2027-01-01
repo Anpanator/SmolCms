@@ -374,25 +374,36 @@ export async function testProfileGeneratesAndShowsApiKeyOnce() {
     }
 }
 
-export async function testProfileApiKeyGenerationWithoutEnrolledSecondFactorSkipsReauth() {
+export async function testProfileApiKeyGenerationWithoutEnrolledSecondFactorUsesPasswordOnlyReauth() {
+    const fake = createFakeCredentialProvider();
+    let postRequests = 0;
     const mounted = await mountWebAuthnProfile({
         user: testUser({accessLevel: 400}),
-        apiKeyHandler: () => ({status: 201, body: {apiKey: 'generated-secret-key'}}),
+        credentialProvider: fake.provider,
+        apiKeyHandler: () => {
+            postRequests++;
+            return postRequests === 1
+                ? {status: 428, body: null}
+                : {status: 201, body: {apiKey: 'generated-secret-key'}};
+        },
         reauthOptions: {status: 200, body: {secondFactorRequired: false}},
     });
     const {view, fetchMock, restore} = mounted;
     try {
         await settle();
         view.querySelector('.profile-api-key-generate-button').click();
-        await settle(30);
+        const modal = await waitForReauthModal();
+        await submitReauthPassword(modal);
 
-        assertEqual(
-            fetchMock.calls.filter((call) => call.url === RoutePath.API_REAUTH_OPTIONS).length,
-            0,
-            'an authorized operation without an enrolled second factor must not prompt',
-        );
+        assertEqual(postRequests, 2, 'the API key mutation should retry after password-only re-authentication');
+        assertEqual(fake.getCalls.length, 0, 'no WebAuthn assertion should be requested without an enrolled method');
         assertEqual(view.querySelector('.profile-api-key-value')?.textContent, 'generated-secret-key');
         assertEqual(document.querySelector('.modal-backdrop'), null);
+        const reauthCall = fetchMock.calls.find((call) => call.url === RoutePath.API_REAUTH);
+        assertTrue(reauthCall !== undefined, 'the password-only re-authentication endpoint should be called');
+        const payload = JSON.parse(reauthCall.options.body);
+        assertEqual(payload.password, 'correct-password-123');
+        assertEqual(payload.credential, undefined);
     } finally {
         restore();
     }

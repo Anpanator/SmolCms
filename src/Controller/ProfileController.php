@@ -22,7 +22,6 @@ use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\TagApprovalService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\Image\ImageQueryService;
-use SmolCms\Service\WebAuthn\WebAuthnCeremonyService;
 
 readonly class ProfileController
 {
@@ -38,7 +37,6 @@ readonly class ProfileController
         private RateLimitService        $rateLimitService,
         private GlobalSettingsService   $globalSettingsService,
         private ReauthenticationService $reauthenticationService,
-        private WebAuthnCeremonyService $webAuthnCeremonyService,
     )
     {
     }
@@ -62,15 +60,12 @@ readonly class ProfileController
     #[Authenticated(AccessLevel::WIZARD)]
     public function generateApiKeyAction(EmptyRequest $request): Response
     {
-        $user = $this->requestIdentityService->requireUserData();
-        $reauthenticationRequired = $this->webAuthnCeremonyService->hasCredentials($user->id);
-        if ($reauthenticationRequired) {
-            $confirmationRequired = $this->reauthenticationService->requireFreshConfirmation();
-            if ($confirmationRequired !== null) {
-                return $confirmationRequired;
-            }
+        $confirmationRequired = $this->reauthenticationService->requireFreshConfirmation();
+        if ($confirmationRequired !== null) {
+            return $confirmationRequired;
         }
 
+        $user = $this->requestIdentityService->requireUserData();
         $retryAfter = $this->rateLimitService->consume(
             'api-key:user:' . $user->id,
             $this->globalSettingsService->getRateLimitApiKeyMaxAttempts(),
@@ -86,9 +81,7 @@ readonly class ProfileController
             );
         }
         $apiKey = $this->apiKeyService->generateForUser($user->id);
-        if ($reauthenticationRequired) {
-            $this->reauthenticationService->consumeConfirmation();
-        }
+        $this->reauthenticationService->consumeConfirmation();
 
         return new JsonResponse(['apiKey' => $apiKey], HttpStatus::CREATED);
     }
@@ -96,17 +89,14 @@ readonly class ProfileController
     #[Authenticated(AccessLevel::WIZARD)]
     public function deleteApiKeyAction(EmptyRequest $request): Response
     {
-        $user = $this->requestIdentityService->requireUserData();
-        $reauthenticationRequired = $this->webAuthnCeremonyService->hasCredentials($user->id);
-        if ($reauthenticationRequired) {
-            $confirmationRequired = $this->reauthenticationService->requireFreshConfirmation();
-            if ($confirmationRequired !== null) {
-                return $confirmationRequired;
-            }
+        $confirmationRequired = $this->reauthenticationService->requireFreshConfirmation();
+        if ($confirmationRequired !== null) {
+            return $confirmationRequired;
         }
 
+        $user = $this->requestIdentityService->requireUserData();
         $deleted = $this->apiKeyService->deleteForUser($user->id);
-        if ($deleted && $reauthenticationRequired) {
+        if ($deleted) {
             $this->reauthenticationService->consumeConfirmation();
         }
         return ActionResultResponse::fromResult($deleted);
