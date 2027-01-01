@@ -6,7 +6,6 @@ namespace SmolCms\Test\Service\Project;
 
 use Closure;
 use PDO;
-use SmolCms\Config\CoreServiceConfiguration;
 use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\ServiceRegistry;
 use SmolCms\Data\Persistence\ProjectEntity;
@@ -346,7 +345,7 @@ class ProjectRenameRaceTest extends FunctionalTestCase
 
     private function createSecondProjectService(): ProjectService
     {
-        $configuration = new CoreServiceConfiguration();
+        $configuration = self::createTestServiceConfiguration();
         $configuration->addService(
             new Service(
                 identifier: PDO::class,

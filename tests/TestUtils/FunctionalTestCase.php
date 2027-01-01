@@ -193,6 +193,28 @@ class FunctionalTestCase extends SimpleTestCase
         self::initCore();
     }
 
+    /**
+     * Creates a fresh graph configuration whose LoggingService writes to the
+     * shared scratch files instead of the production log paths. Tests adding
+     * a second graph apply their PDO and hook overrides on top of this.
+     */
+    protected static function createTestServiceConfiguration(): CoreServiceConfiguration
+    {
+        $configuration = new CoreServiceConfiguration();
+        $configuration->addService(
+            new Service(
+                identifier: LoggingService::class,
+                parameters: [
+                    'infoLogFilePath' => TestLogFiles::getInfoLogFilePath(),
+                    'errorLogFilePath' => TestLogFiles::getErrorLogFilePath(),
+                    'contextService' => ContextService::class,
+                ],
+            ),
+            true,
+        );
+        return $configuration;
+    }
+
     protected static function setCliModeTest(bool $isCliMode): void
     {
         self::$contextService->setIsCliMode($isCliMode);

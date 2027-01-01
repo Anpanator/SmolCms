@@ -6,7 +6,6 @@ namespace SmolCms\Test\Service\Project;
 
 use Closure;
 use PDO;
-use SmolCms\Config\CoreServiceConfiguration;
 use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\ServiceRegistry;
 use SmolCms\Service\Core\CaseConverter;
@@ -219,7 +218,7 @@ class TaskCommentVisibilityRaceTest extends FunctionalTestCase
     /** @return array{projects: ProjectService, comments: TaskCommentService, tasks: TaskService} */
     private function createSecondGraph(): array
     {
-        $configuration = new CoreServiceConfiguration();
+        $configuration = self::createTestServiceConfiguration();
         $configuration->addService(
             new Service(
                 identifier: PDO::class,

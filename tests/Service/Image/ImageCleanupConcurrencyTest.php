@@ -7,7 +7,6 @@ use DateTime;
 use PDO;
 use PDOException;
 use RuntimeException;
-use SmolCms\Config\CoreServiceConfiguration;
 use SmolCms\Data\Business\Service;
 use SmolCms\Data\Business\ServiceRegistry;
 use SmolCms\Data\Constant\AccessLevel;
@@ -17,7 +16,6 @@ use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Exception\PersistenceException;
 use SmolCms\Service\Core\CaseConverter;
-use SmolCms\Service\Core\ContextService;
 use SmolCms\Service\Core\DatabaseConnection;
 use SmolCms\Service\Core\LoggingService;
 use SmolCms\Service\Core\ServiceBuilder;
@@ -39,7 +37,6 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FileSystemTestUtils;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
-use SmolCms\TestUtils\TestLogFiles;
 use SmolCms\TestUtils\TestServices\CleanupRaceFileSystemAccessService;
 use SmolCms\TestUtils\TestServices\CleanupRaceHook;
 use SmolCms\TestUtils\TestServices\CleanupRaceImageEntityService;
@@ -1318,23 +1315,12 @@ class ImageCleanupConcurrencyTest extends FunctionalTestCase
 
     private function createSecondServiceBuilder(): ServiceBuilder
     {
-        $configuration = new CoreServiceConfiguration();
+        $configuration = self::createTestServiceConfiguration();
         $configuration->addService(
             new Service(
                 identifier: PDO::class,
                 class: DatabaseConnection::class,
                 parameters: ['dsn' => 'sqlite:' . self::$databaseFile],
-            ),
-            true,
-        );
-        $configuration->addService(
-            new Service(
-                identifier: LoggingService::class,
-                parameters: [
-                    'infoLogFilePath' => TestLogFiles::getInfoLogFilePath(),
-                    'errorLogFilePath' => TestLogFiles::getErrorLogFilePath(),
-                    'contextService' => ContextService::class,
-                ],
             ),
             true,
         );

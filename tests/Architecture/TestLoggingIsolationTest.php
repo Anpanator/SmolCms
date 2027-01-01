@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Architecture;
 
+use SmolCms\Data\Business\ServiceRegistry;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\LogLevel;
 use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\LoggingService;
+use SmolCms\Service\Core\ServiceBuilder;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\TestLogFiles;
@@ -36,6 +38,29 @@ class TestLoggingIsolationTest extends FunctionalTestCase
         self::assertIsString($errorLog);
         self::assertStringContainsString($errorMarker, $errorLog);
         self::assertStringNotContainsString($infoMarker, $errorLog);
+    }
+
+    public function testAdditionalServiceGraphConfigurationLogsToScratchFiles(): void
+    {
+        $productionLogsBefore = self::productionLogSnapshot();
+        $builder = new ServiceBuilder(self::createTestServiceConfiguration(), new ServiceRegistry());
+        $loggingService = $builder->getService(LoggingService::class);
+        self::assertInstanceOf(LoggingService::class, $loggingService);
+        $infoMarker = 'additional graph info marker ' . bin2hex(random_bytes(4));
+        $errorMarker = 'additional graph error marker ' . bin2hex(random_bytes(4));
+
+        $loggingService->log(LogLevel::INFO, $infoMarker);
+        $loggingService->log(LogLevel::ERROR, $errorMarker);
+
+        $infoLog = file_get_contents(TestLogFiles::getInfoLogFilePath());
+        self::assertIsString($infoLog);
+        self::assertStringContainsString($infoMarker, $infoLog);
+        self::assertStringNotContainsString($errorMarker, $infoLog);
+        $errorLog = file_get_contents(TestLogFiles::getErrorLogFilePath());
+        self::assertIsString($errorLog);
+        self::assertStringContainsString($errorMarker, $errorLog);
+        self::assertStringNotContainsString($infoMarker, $errorLog);
+        self::assertSame($productionLogsBefore, self::productionLogSnapshot());
     }
 
     public function testApplicationRequestsLogToScratchAndLeaveProductionLogsUntouched(): void
