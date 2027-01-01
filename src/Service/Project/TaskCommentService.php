@@ -229,7 +229,7 @@ readonly class TaskCommentService extends EntityService
             decisionId: $decisionId,
             label: TaskCommentDecisionLimits::CUSTOM_LABEL,
             text: $customText,
-            position: self::nextDecisionOptionPosition($options),
+            position: PositionHelper::next($options),
         );
         $this->taskCommentEntityService->saveAsNew($chosenOption);
         return $chosenOption;
@@ -249,16 +249,6 @@ readonly class TaskCommentService extends EntityService
             );
         }
         return $customText;
-    }
-
-    /** @param list<TaskCommentDecisionOptionEntity> $options */
-    private static function nextDecisionOptionPosition(array $options): int
-    {
-        $nextPosition = 0;
-        foreach ($options as $existingOption) {
-            $nextPosition = max($nextPosition, $existingOption->getPosition() + 1);
-        }
-        return $nextPosition;
     }
 
     private function applyDecisionResolution(

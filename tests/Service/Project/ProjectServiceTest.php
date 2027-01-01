@@ -318,6 +318,15 @@ class ProjectServiceTest extends FunctionalTestCase
         } catch (ProjectNotFoundException) {
             self::assertTrue(true);
         }
+        $temporaryStates = $this->stateIds(
+            $this->projectService->createState($ownerId, $projectId, 'Temporary'),
+        );
+        try {
+            $this->projectService->removeState($ownerId, $projectId, $temporaryStates['Temporary'], 999_999);
+            self::fail('Expected an unknown replacement state to be rejected.');
+        } catch (BadRequestException $exception) {
+            self::assertSame('The replacement state does not exist in this project.', $exception->getMessage());
+        }
     }
 
     public function testFieldsSupportSelectOptionsAndCrud(): void

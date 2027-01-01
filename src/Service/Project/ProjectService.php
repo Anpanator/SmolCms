@@ -381,11 +381,10 @@ readonly class ProjectService extends EntityService
                 throw new ProjectConflictException('This mandatory state kind already exists in the project.');
             }
 
-            $states = $this->projectStateEntityService->findForProject($projectId);
-            $position = 1;
-            foreach ($states as $state) {
-                $position = max($position, $state->getPosition() + 1);
-            }
+            $position = PositionHelper::next(
+                $this->projectStateEntityService->findForProject($projectId),
+                1,
+            );
 
             try {
                 $this->projectStateEntityService->saveAsNew(new ProjectStateEntity(
@@ -422,39 +421,17 @@ readonly class ProjectService extends EntityService
         int $replacementStateId,
     ): array {
         $this->requireVisibleProject($actorId, $projectId);
-
-        $state = $this->projectStateEntityService->findOneForProject($projectId, $stateId);
-        if ($state === null) {
-            throw new ProjectNotFoundException('The state does not exist in this project.');
-        }
-        if ($state->isMandatory()) {
-            throw new ProjectConflictException('Mandatory states cannot be removed.');
-        }
-        if ($replacementStateId === $stateId) {
-            throw new BadRequestException('The replacement state must differ from the removed state.');
-        }
-        if ($this->projectStateEntityService->findOneForProject($projectId, $replacementStateId) === null) {
-            throw new BadRequestException('The replacement state does not exist in this project.');
-        }
+        $this->requireReplacementState($projectId, $stateId, $replacementStateId);
 
         $this->withinTransaction(function () use ($actorId, $projectId, $stateId, $replacementStateId): void {
             // Revalidate the project and both state bindings after taking the
             // write lock, then check every task before changing any membership.
             $this->requireVisibleProject($actorId, $projectId);
-            $currentState = $this->projectStateEntityService->findOneForProject($projectId, $stateId);
-            if ($currentState === null) {
-                throw new ProjectNotFoundException('The state does not exist in this project.');
-            }
-            if ($currentState->isMandatory()) {
-                throw new ProjectConflictException('Mandatory states cannot be removed.');
-            }
-            $replacementState = $this->projectStateEntityService->findOneForProject(
+            $replacementState = $this->requireReplacementState(
                 $projectId,
+                $stateId,
                 $replacementStateId,
             );
-            if ($replacementState === null) {
-                throw new BadRequestException('The replacement state does not exist in this project.');
-            }
 
             $memberships = $this->projectTaskEntityService->findForProjectState($projectId, $stateId);
             foreach ($memberships as $membership) {
@@ -475,6 +452,31 @@ readonly class ProjectService extends EntityService
         });
 
         return $this->buildStates($projectId);
+    }
+
+    private function requireReplacementState(
+        int $projectId,
+        int $stateId,
+        int $replacementStateId,
+    ): ProjectStateEntity {
+        $state = $this->projectStateEntityService->findOneForProject($projectId, $stateId);
+        if ($state === null) {
+            throw new ProjectNotFoundException('The state does not exist in this project.');
+        }
+        if ($state->isMandatory()) {
+            throw new ProjectConflictException('Mandatory states cannot be removed.');
+        }
+        if ($replacementStateId === $stateId) {
+            throw new BadRequestException('The replacement state must differ from the removed state.');
+        }
+        $replacementState = $this->projectStateEntityService->findOneForProject(
+            $projectId,
+            $replacementStateId,
+        );
+        if ($replacementState === null) {
+            throw new BadRequestException('The replacement state does not exist in this project.');
+        }
+        return $replacementState;
     }
 
     /**
@@ -504,11 +506,10 @@ readonly class ProjectService extends EntityService
             }
             $encodedOptions = ProjectFieldValueRules::encodeOptions($options, $fieldType);
 
-            $fields = $this->projectTaskFieldEntityService->findForProject($projectId);
-            $position = 1;
-            foreach ($fields as $field) {
-                $position = max($position, $field->getPosition() + 1);
-            }
+            $position = PositionHelper::next(
+                $this->projectTaskFieldEntityService->findForProject($projectId),
+                1,
+            );
 
             try {
                 $this->projectTaskFieldEntityService->saveAsNew(new ProjectTaskFieldEntity(
@@ -678,54 +679,133 @@ readonly class ProjectService extends EntityService
         $searchQuery = self::normalizeBoardQuery($query);
         $fieldFilters = $this->projectTaskFieldFilterService->normalize($projectId, $fieldValues);
         $states = $this->projectStateEntityService->findForProject($projectId);
-        $columns = [];
-        foreach ($states as $state) {
-            $stateId = self::requireStateId($state);
-            $total = $this->projectTaskEntityService->countForProjectStateFiltered(
-                $projectId,
-                $stateId,
-                $searchQuery,
-                $fieldFilters,
+        $columns = $states
+            |> array_map(
+                $this->buildBoardColumn(?, $projectId, $searchQuery, $fieldFilters, $doneLimit, $doneOffset),
+                ?,
             );
-            // Done and Rejected are archives: they select the most recently
-            // state-changed tasks and share the doneLimit/doneOffset paging
-            // parameters. Every other column returns all matching tasks.
-            $isPaginated = $state->getKind()->isBoardPaginated();
-            $memberships = $isPaginated
-                ? $this->projectTaskEntityService->findForProjectStateFiltered(
-                    $projectId,
-                    $stateId,
-                    $searchQuery,
-                    $fieldFilters,
-                    $doneLimit,
-                    $doneOffset,
-                )
-                : $this->projectTaskEntityService->findForProjectStateFiltered(
-                    $projectId,
-                    $stateId,
-                    $searchQuery,
-                    $fieldFilters,
-                );
-            $tasks = $this->buildBoardTasks($memberships);
-            if (!$isPaginated) {
-                usort($tasks, static fn(array $left, array $right): int =>
-                    ($left['priority'] <=> $right['priority']) ?: ($left['id'] <=> $right['id']));
-            }
+        $columns = $this->decorateBoardColumns($columns, $actorId);
 
-            $columns[] = [
-                'state' => ProjectPayloadSerializer::state($state),
-                'tasks' => $tasks,
-                'total' => $total,
-                'hasMore' => $isPaginated && $doneOffset + count($tasks) < $total,
-            ];
+        $summary = $this->buildSummary($project, $actorId);
+        $summary['fields'] = $this->buildFields($projectId);
+
+        return [
+            'project' => $summary,
+            'states' => array_map(ProjectPayloadSerializer::state(...), $states),
+            'columns' => $columns,
+        ];
+    }
+
+    /**
+     * @param list<array{fieldId: int, fieldType: string, value: string}> $fieldFilters
+     * @return array{
+     *     state: array{id: int, name: string, kind: string, position: int},
+     *     tasks: list<array{id: int, title: string, priority: int, projectIdValue: string, stateId: int, created: string}>,
+     *     total: int,
+     *     hasMore: bool
+     * }
+     */
+    private function buildBoardColumn(
+        ProjectStateEntity $state,
+        int                $projectId,
+        ?string            $searchQuery,
+        array              $fieldFilters,
+        int                $doneLimit,
+        int                $doneOffset,
+    ): array {
+        $stateId = self::requireStateId($state);
+        $total = $this->projectTaskEntityService->countForProjectStateFiltered(
+            $projectId,
+            $stateId,
+            $searchQuery,
+            $fieldFilters,
+        );
+        // Done and Rejected are archives: they select the most recently
+        // state-changed tasks and share the doneLimit/doneOffset paging
+        // parameters. Every other column returns all matching tasks.
+        $isPaginated = $state->getKind()->isBoardPaginated();
+        $memberships = $this->findBoardColumnMemberships(
+            $projectId,
+            $stateId,
+            $isPaginated,
+            $searchQuery,
+            $fieldFilters,
+            $doneLimit,
+            $doneOffset,
+        );
+        $tasks = $this->buildBoardTasks($memberships);
+        if (!$isPaginated) {
+            usort($tasks, self::compareBoardTasksByPriority(...));
         }
 
-        $returnedTaskIds = [];
+        return [
+            'state' => ProjectPayloadSerializer::state($state),
+            'tasks' => $tasks,
+            'total' => $total,
+            'hasMore' => $isPaginated && $doneOffset + count($tasks) < $total,
+        ];
+    }
+
+    /**
+     * @param list<array{fieldId: int, fieldType: string, value: string}> $fieldFilters
+     * @return list<ProjectTaskEntity>
+     */
+    private function findBoardColumnMemberships(
+        int     $projectId,
+        int     $stateId,
+        bool    $isPaginated,
+        ?string $searchQuery,
+        array   $fieldFilters,
+        int     $doneLimit,
+        int     $doneOffset,
+    ): array {
+        return $this->projectTaskEntityService->findForProjectStateFiltered(
+            $projectId,
+            $stateId,
+            $searchQuery,
+            $fieldFilters,
+            $isPaginated ? $doneLimit : null,
+            $isPaginated ? $doneOffset : 0,
+        );
+    }
+
+    private static function compareBoardTasksByPriority(array $left, array $right): int
+    {
+        return ($left['priority'] <=> $right['priority']) ?: ($left['id'] <=> $right['id']);
+    }
+
+    /**
+     * @param list<array{tasks: list<array{id: int}>}> $columns
+     * @return list<int>
+     */
+    private static function collectBoardTaskIds(array $columns): array
+    {
+        $taskIds = [];
         foreach ($columns as $column) {
             foreach ($column['tasks'] as $task) {
-                $returnedTaskIds[] = $task['id'];
+                $taskIds[] = $task['id'];
             }
         }
+        return $taskIds;
+    }
+
+    /**
+     * @param list<array{
+     *     state: array{id: int, name: string, kind: string, position: int},
+     *     tasks: list<array{id: int, title: string, priority: int, projectIdValue: string, stateId: int, created: string}>,
+     *     total: int,
+     *     hasMore: bool
+     * }> $columns
+     * @return list<array{
+     *     state: array{id: int, name: string, kind: string, position: int},
+     *     tasks: list<array{id: int, title: string, priority: int, projectIdValue: string, stateId: int, created: string, hiddenDependencyCount: int, hasUnresolvedDecision: bool}>,
+     *     total: int,
+     *     hasMore: bool
+     * }>
+     */
+    private function decorateBoardColumns(array $columns, int $actorId): array
+    {
+        $returnedTaskIds = self::collectBoardTaskIds($columns);
         $unresolvedTaskIds = array_fill_keys(
             $this->taskCommentEntityService->findTaskIdsWithUnresolvedDecisions($returnedTaskIds),
             true,
@@ -739,15 +819,7 @@ readonly class ProjectService extends EntityService
                     isset($unresolvedTaskIds[$task['id']]);
             }
         }
-
-        $summary = $this->buildSummary($project, $actorId);
-        $summary['fields'] = $this->buildFields($projectId);
-
-        return [
-            'project' => $summary,
-            'states' => array_map(ProjectPayloadSerializer::state(...), $states),
-            'columns' => $columns,
-        ];
+        return $columns;
     }
 
     private function findVisibleProject(int $actorId, int $projectId): ?ProjectEntity
