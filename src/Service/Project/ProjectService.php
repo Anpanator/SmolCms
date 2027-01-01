@@ -48,7 +48,7 @@ readonly class ProjectService extends EntityService
     public const int TASK_SHORT_MAX_LENGTH = 10;
     public const int STATE_NAME_MAX_LENGTH = 100;
     public const int FIELD_NAME_MAX_LENGTH = 100;
-    public const int FIELD_OPTION_MAX_LENGTH = 100;
+    public const int FIELD_OPTION_MAX_LENGTH = ProjectFieldValueRules::FIELD_OPTION_MAX_LENGTH;
     public const int BOARD_QUERY_MAX_LENGTH = 255;
     public const int LIST_QUERY_MIN_LENGTH = 3;
     public const int LIST_QUERY_MAX_LENGTH = 100;
@@ -502,7 +502,7 @@ readonly class ProjectService extends EntityService
             if ($this->projectTaskFieldEntityService->findOneByName($projectId, $normalizedName) !== null) {
                 throw new ProjectConflictException('A field with this name already exists in the project.');
             }
-            $encodedOptions = self::encodeOptions($options, $fieldType);
+            $encodedOptions = ProjectFieldValueRules::encodeOptions($options, $fieldType);
 
             $fields = $this->projectTaskFieldEntityService->findForProject($projectId);
             $position = 1;
@@ -572,15 +572,15 @@ readonly class ProjectService extends EntityService
             }
 
             $newFieldType = $fieldType ?? $field->getFieldType();
-            $encodedOptions = self::encodeOptions(
-                $options ?? self::decodeOptions($field->getOptions()),
+            $encodedOptions = ProjectFieldValueRules::encodeOptions(
+                $options ?? ProjectFieldValueRules::decodeOptions($field->getOptions()),
                 $newFieldType,
             );
             if ($newFieldType !== $field->getFieldType() || $encodedOptions !== $field->getOptions()) {
                 $this->assertStoredValuesCompatible(
                     $fieldId,
                     $newFieldType,
-                    self::decodeOptions($encodedOptions),
+                    ProjectFieldValueRules::decodeOptions($encodedOptions),
                 );
             }
 
@@ -713,7 +713,7 @@ readonly class ProjectService extends EntityService
             }
 
             $columns[] = [
-                'state' => $this->buildState($state),
+                'state' => ProjectPayloadSerializer::state($state),
                 'tasks' => $tasks,
                 'total' => $total,
                 'hasMore' => $isPaginated && $doneOffset + count($tasks) < $total,
@@ -745,7 +745,7 @@ readonly class ProjectService extends EntityService
 
         return [
             'project' => $summary,
-            'states' => array_map($this->buildState(...), $states),
+            'states' => array_map(ProjectPayloadSerializer::state(...), $states),
             'columns' => $columns,
         ];
     }
@@ -828,18 +828,7 @@ readonly class ProjectService extends EntityService
     private function buildStates(int $projectId): array
     {
         return $this->projectStateEntityService->findForProject($projectId)
-            |> array_map($this->buildState(...), ?);
-    }
-
-    /** @return array{id: int, name: string, kind: string, position: int} */
-    private function buildState(ProjectStateEntity $state): array
-    {
-        return [
-            'id' => self::requireStateId($state),
-            'name' => $state->getName(),
-            'kind' => $state->getKind()->value,
-            'position' => $state->getPosition(),
-        ];
+            |> array_map(ProjectPayloadSerializer::state(...), ?);
     }
 
     /**
@@ -847,17 +836,8 @@ readonly class ProjectService extends EntityService
      */
     private function buildFields(int $projectId): array
     {
-        return array_map(
-            static fn(ProjectTaskFieldEntity $field): array => [
-                'id' => $field->getId() ?? throw new InvalidStateException('Field ID must be set.'),
-                'name' => $field->getName(),
-                'fieldType' => $field->getFieldType()->value,
-                'options' => self::decodeOptions($field->getOptions()),
-                'required' => $field->getRequired() === 1,
-                'position' => $field->getPosition(),
-            ],
-            $this->projectTaskFieldEntityService->findForProject($projectId),
-        );
+        return $this->projectTaskFieldEntityService->findForProject($projectId)
+            |> array_map(ProjectPayloadSerializer::field(...), ?);
     }
 
     /**
@@ -977,52 +957,6 @@ readonly class ProjectService extends EntityService
         }
 
         return $normalized;
-    }
-
-    /**
-     * @param list<string>|null $options
-     */
-    private static function encodeOptions(?array $options, ProjectFieldType $fieldType): ?string
-    {
-        if ($fieldType !== ProjectFieldType::SELECT) {
-            return null;
-        }
-
-        $normalized = [];
-        foreach ($options ?? [] as $option) {
-            if (!is_string($option) || !mb_check_encoding($option, 'UTF-8')) {
-                throw new BadRequestException('Select options must be valid UTF-8 strings.');
-            }
-            $option = mb_trim($option);
-            if ($option === '' || mb_strlen($option) > self::FIELD_OPTION_MAX_LENGTH) {
-                throw new BadRequestException(
-                    'Select options must contain between 1 and ' . self::FIELD_OPTION_MAX_LENGTH . ' characters.'
-                );
-            }
-            if (!in_array($option, $normalized, true)) {
-                $normalized[] = $option;
-            }
-        }
-        if ($normalized === []) {
-            throw new BadRequestException('Select fields need at least one option.');
-        }
-
-        return json_encode($normalized, JSON_THROW_ON_ERROR);
-    }
-
-    /** @return list<string> */
-    private static function decodeOptions(?string $options): array
-    {
-        if ($options === null || $options === '') {
-            return [];
-        }
-        $decoded = json_decode($options, true);
-
-        return is_array($decoded)
-            ? $decoded
-                |> array_filter(?, is_string(...))
-                |> array_values(...)
-            : [];
     }
 
     private static function projectCreateConflictMessage(PersistenceException $exception): string

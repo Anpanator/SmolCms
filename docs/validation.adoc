@@ -30,7 +30,11 @@ hash fail validation with an empty `400` before reaching controllers.
 services through `TagName`. `ValidateCalendarDate` and the date parsers in the
 expense calculator, image meta filters, project fields, and task search share
 `CalendarDate`, so they accept exactly the same real `YYYY-MM-DD` calendar dates
-(leap days included, impossible dates rejected). Expense calculator transaction
+(leap days included, impossible dates rejected). Dynamic project-field values
+share `ProjectFieldValueRules` across task saves, field-definition compatibility
+checks, field filters, and response payloads, so text whitespace, number/date
+trimming, select matching, checkbox representations, and text length limits
+behave identically on every path. Expense calculator transaction
 and summary validation share one rule set between request attributes, service
 calls, and stored-row expansion, so bounds, recurrence combinations, leap-year
 February dates, and ISO week periods stay consistent across those paths.

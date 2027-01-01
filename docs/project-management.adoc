@@ -54,7 +54,11 @@ Project fields support text, number, date, select, and checkbox values. Tasks
 inherit the fields of all projects they belong to. Field values are filtered to
 visible projects and survive removal from and re-addition to a project. Field
 value keys normalize to positive integer field IDs; if keys collide after
-normalization, the last value wins.
+normalization, the last value wins. Task saves, field-definition changes, and
+board/search field filters share the same value rules: text keeps surrounding
+whitespace, number and date input is trimmed, select values must match a
+defined option exactly, and checkbox values accept booleans, `0`/`1`, or
+`"0"`/`"1"`. Empty or whitespace-only field filters are ignored.
 
 Deleting a field deletes its values. Changing a field's type or select options
 validates all stored values in the same transaction; if any value would become

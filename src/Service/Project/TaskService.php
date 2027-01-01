@@ -891,31 +891,8 @@ readonly class TaskService extends EntityService
         return ProjectFieldValueRules::normalize(
             $field->getFieldType(),
             $value,
-            $this->parseFieldOptions($field->getOptions()),
+            ProjectFieldValueRules::decodeOptions($field->getOptions()),
         );
-    }
-
-    /** @return list<string> */
-    private function parseFieldOptions(?string $rawOptions): array
-    {
-        if ($rawOptions === null || trim($rawOptions) === '') {
-            return [];
-        }
-        $decoded = json_decode($rawOptions, true);
-        if (is_array($decoded)) {
-            $options = [];
-            foreach ($decoded as $option) {
-                if (is_string($option) || is_int($option) || is_float($option)) {
-                    $options[] = (string)$option;
-                }
-            }
-            return $options;
-        }
-        return $rawOptions
-            |> explode(',', ?)
-            |> array_map(trim(...), ?)
-            |> array_filter(?, static fn(string $option): bool => $option !== '')
-            |> array_values(...);
     }
 
     /** @return array<string, mixed>|null */
@@ -947,19 +924,10 @@ readonly class TaskService extends EntityService
         $summary = $this->buildTaskSummaries([$task], $visibleProjects)[$taskId];
         $statesByProject = $this->loadStatesForProjects(array_column($summary['projects'], 'projectId'));
         foreach ($summary['projects'] as &$project) {
-            $states = [];
-            foreach ($statesByProject[$project['projectId']] ?? [] as $state) {
-                if ($state->getId() === null) {
-                    continue;
-                }
-                $states[] = [
-                    'id' => $state->getId(),
-                    'name' => $state->getName(),
-                    'kind' => $state->getKind()->value,
-                    'position' => $state->getPosition(),
-                ];
-            }
-            $project['states'] = $states;
+            $project['states'] = ($statesByProject[$project['projectId']] ?? [])
+                |> array_filter(?, static fn(ProjectStateEntity $state): bool => $state->getId() !== null)
+                |> array_map(ProjectPayloadSerializer::state(...), ?)
+                |> array_values(...);
         }
         unset($project);
         $dependencyIds = array_map(
@@ -1113,22 +1081,10 @@ readonly class TaskService extends EntityService
             return [];
         }
 
-        $fields = [];
-        foreach ($this->projectTaskFieldEntityService->findForProjects(array_values($projectIds)) as $field) {
-            if ($field->getId() === null) {
-                continue;
-            }
-            $fields[] = [
-                'id' => $field->getId(),
-                'projectId' => $field->getProjectId(),
-                'name' => $field->getName(),
-                'fieldType' => $field->getFieldType()->value,
-                'options' => $this->parseFieldOptions($field->getOptions()),
-                'required' => $field->getRequired() === 1,
-                'position' => $field->getPosition(),
-            ];
-        }
-        return $fields;
+        return $this->projectTaskFieldEntityService->findForProjects(array_values($projectIds))
+            |> array_filter(?, static fn(ProjectTaskFieldEntity $field): bool => $field->getId() !== null)
+            |> array_map(ProjectPayloadSerializer::availableField(...), ?)
+            |> array_values(...);
     }
 
     /**

@@ -26,6 +26,7 @@ use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\DB\ProjectTaskFieldEntityService;
 use SmolCms\Service\DB\UserService;
+use SmolCms\Service\Project\ProjectFieldValueRules;
 use SmolCms\Service\Project\ProjectService;
 use SmolCms\Service\Project\ProjectTaskFieldFilterService;
 use SmolCms\Service\Project\TaskCommentService;
@@ -750,7 +751,7 @@ class TextSafetyFunctionalTest extends FunctionalTestCase
             [
                 'name' => 'Valid select 2',
                 'fieldType' => 'select',
-                'options' => [str_repeat('x', ProjectService::FIELD_OPTION_MAX_LENGTH + 1)],
+                'options' => [str_repeat('x', ProjectFieldValueRules::FIELD_OPTION_MAX_LENGTH + 1)],
             ],
         ] as $payload) {
             $invalid = $this->simulateApiRequest(

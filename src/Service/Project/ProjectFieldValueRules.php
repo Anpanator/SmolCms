@@ -4,17 +4,20 @@ declare(strict_types=1);
 namespace SmolCms\Service\Project;
 
 use SmolCms\Data\Constant\ProjectFieldType;
+use SmolCms\Exception\BadRequestException;
 use SmolCms\Exception\ProjectTaskValidationException;
 use SmolCms\Service\Validation\CalendarDate;
 
 /**
- * Shared normalization rules for dynamic project field values. Task saves and
- * field-definition changes use the same rules, so stored values stay compatible
- * with the field they belong to.
+ * Shared normalization rules for dynamic project field values and select
+ * options. Task saves, field-definition changes, field filters, and response
+ * payloads use the same rules, so stored values stay compatible with the field
+ * they belong to.
  */
 final class ProjectFieldValueRules
 {
     public const int TEXT_MAX_LENGTH = 1000;
+    public const int FIELD_OPTION_MAX_LENGTH = 100;
 
     private function __construct()
     {
@@ -60,6 +63,62 @@ final class ProjectFieldValueRules
         } catch (ProjectTaskValidationException) {
             return false;
         }
+    }
+
+    /**
+     * @param list<string>|null $options
+     * @throws BadRequestException
+     */
+    public static function encodeOptions(?array $options, ProjectFieldType $fieldType): ?string
+    {
+        if ($fieldType !== ProjectFieldType::SELECT) {
+            return null;
+        }
+
+        $normalized = [];
+        foreach ($options ?? [] as $option) {
+            if (!is_string($option) || !mb_check_encoding($option, 'UTF-8')) {
+                throw new BadRequestException('Select options must be valid UTF-8 strings.');
+            }
+            $option = mb_trim($option);
+            if ($option === '' || mb_strlen($option) > self::FIELD_OPTION_MAX_LENGTH) {
+                throw new BadRequestException(
+                    'Select options must contain between 1 and ' . self::FIELD_OPTION_MAX_LENGTH . ' characters.'
+                );
+            }
+            if (!in_array($option, $normalized, true)) {
+                $normalized[] = $option;
+            }
+        }
+        if ($normalized === []) {
+            throw new BadRequestException('Select fields need at least one option.');
+        }
+
+        return json_encode($normalized, JSON_THROW_ON_ERROR);
+    }
+
+    /** @return list<string> */
+    public static function decodeOptions(?string $options): array
+    {
+        if ($options === null || trim($options) === '') {
+            return [];
+        }
+        $decoded = json_decode($options, true);
+        if (is_array($decoded)) {
+            $decodedOptions = [];
+            foreach ($decoded as $option) {
+                if (is_string($option) || is_int($option) || is_float($option)) {
+                    $decodedOptions[] = (string)$option;
+                }
+            }
+            return $decodedOptions;
+        }
+
+        return $options
+            |> explode(',', ?)
+            |> array_map(trim(...), ?)
+            |> array_filter(?, static fn(string $option): bool => $option !== '')
+            |> array_values(...);
     }
 
     private static function normalizeText(mixed $value): string

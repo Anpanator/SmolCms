@@ -5,7 +5,7 @@ namespace SmolCms\Data\Request\Project\Attribute;
 
 use Attribute;
 use SmolCms\Data\Constant\ProjectFieldType;
-use SmolCms\Service\Project\ProjectService;
+use SmolCms\Service\Project\ProjectFieldValueRules;
 use SmolCms\Service\Validation\Attribute\PropertyValidationAttribute;
 use SmolCms\Service\Validation\ValidationContext;
 
@@ -39,7 +39,7 @@ final readonly class ValidateProjectFieldOptions implements PropertyValidationAt
             }
             $trimmed = mb_trim($option);
             if ($trimmed === ''
-                || mb_strlen($trimmed) > ProjectService::FIELD_OPTION_MAX_LENGTH
+                || mb_strlen($trimmed) > ProjectFieldValueRules::FIELD_OPTION_MAX_LENGTH
                 || isset($seen[$trimmed])
             ) {
                 return false;
