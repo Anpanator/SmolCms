@@ -5,15 +5,14 @@ declare(strict_types=1);
 namespace SmolCms\Data\Request\Project\Attribute;
 
 use Attribute;
-use SmolCms\Exception\BadRequestException;
-use SmolCms\Service\Project\ProjectTaskFieldFilterService;
 use SmolCms\Service\Validation\Attribute\PropertyValidationAttribute;
 use SmolCms\Service\Validation\PositiveInteger;
 use SmolCms\Service\Validation\ValidationContext;
 
 /**
- * Requires non-empty task-search field filters to name a projectId and pass
- * the shared project field filter rules for that project's field definitions.
+ * Requires non-empty task-search field filters to map positive integer field
+ * IDs to scalar or null values and to name a valid projectId. Field-definition
+ * checks stay in TaskService::search() after the visibility check.
  */
 #[Attribute(Attribute::TARGET_PROPERTY)]
 final readonly class ValidateSearchFieldFilters implements PropertyValidationAttribute
@@ -30,17 +29,7 @@ final readonly class ValidateSearchFieldFilters implements PropertyValidationAtt
         if (!property_exists($object, 'projectId')) {
             return false;
         }
-        $projectId = PositiveInteger::tryParse($object->projectId);
-        if ($projectId === null) {
-            return false;
-        }
-        $filterService = $context->service(ProjectTaskFieldFilterService::class);
-        try {
-            $filterService->normalize($projectId, $value);
-            return true;
-        } catch (BadRequestException) {
-            return false;
-        }
+        return PositiveInteger::tryParse($object->projectId) !== null;
     }
 
     public function getErrorMessage(): string

@@ -7,7 +7,9 @@ namespace SmolCms\Test\Controller;
 use DateTime;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
+use SmolCms\Data\Constant\ProjectFieldType;
 use SmolCms\TestUtils\FunctionalTestCase;
+use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\ProjectTaskFixtureTrait;
 use SmolCms\TestUtils\TaskControllerTestTrait;
 
@@ -130,5 +132,34 @@ class TaskSearchTest extends FunctionalTestCase
             )->getStatus(),
         );
         self::assertSame(0, $this->searchTasks([])['total']);
+    }
+
+    public function testSearchWithFieldFiltersReturnsNotFoundForInvisibleOrMissingProject(): void
+    {
+        $hiddenOwnerId = $this->loginTaskUser('search-fields-hidden-owner');
+        $hidden = $this->createProjectFixture($hiddenOwnerId, 'HFS');
+        $hiddenProjectId = IdTestUtils::requireId($hidden['project']->getId());
+        $hiddenField = $this->createTaskFieldFixture($hiddenProjectId, 'Hidden summary', ProjectFieldType::TEXT);
+        $hiddenFieldId = IdTestUtils::requireId($hiddenField->getId());
+        $this->loginTaskUser('search-fields-stranger');
+
+        foreach ([
+            ['projectId' => (string)$hiddenProjectId, 'fieldValues' => [$hiddenFieldId => 'value']],
+            ['projectId' => (string)$hiddenProjectId, 'fieldValues' => [999_999 => 'value']],
+            ['projectId' => '999999', 'fieldValues' => [$hiddenFieldId => 'value']],
+            ['projectId' => '999999', 'fieldValues' => [999_999 => 'value']],
+        ] as $query) {
+            $response = $this->simulateApiRequest(
+                HttpMethod::GET,
+                '/api/projects/tasks/search',
+                $query,
+            );
+            self::assertSame(
+                HttpStatus::NOT_FOUND,
+                $response->getStatus(),
+                json_encode($query, JSON_THROW_ON_ERROR),
+            );
+            self::assertNull($response->getContent(), json_encode($query, JSON_THROW_ON_ERROR));
+        }
     }
 }

@@ -77,9 +77,9 @@ The context exposes the object being validated for sibling comparisons such as
 `ValidateDifferentFrom` (positive integer IDs compare after normalization).
 Project task requests validate positive-ID lists, task-identifier lists,
 field-value maps, and initial-state maps before domain services run. Task
-search accepts an empty field filter map without `projectId`, requires a valid
-`projectId` for non-empty filters, and resolves `ProjectTaskFieldFilterService`
-to check the project's field definitions. Return early for `null` or malformed
+search accepts an empty field filter map without `projectId` and requires a
+valid `projectId` for non-empty filters; field-definition checks stay in the
+task service after the visibility check. Return early for `null` or malformed
 values. Tests can inject a stub resolver or use `TestServiceResolver`.
 
 === Browser validation

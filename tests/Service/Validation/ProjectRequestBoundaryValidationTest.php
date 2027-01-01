@@ -15,59 +15,34 @@ use SmolCms\Data\Request\ValidatedRequest;
 use SmolCms\Exception\BadRequestException;
 use SmolCms\Service\Core\Action\ValidationPreControllerAction;
 use SmolCms\Service\Core\RequestMapper;
-use SmolCms\Service\Core\ServiceResolver;
-use SmolCms\Service\Project\ProjectTaskFieldFilterService;
 use SmolCms\Service\Validation\Validator;
-use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\SimpleTestCase;
 use SmolCms\TestUtils\TestServices\TestServiceResolver;
 
 /**
  * Maps and validates the project task and state-removal request classes
  * through the same mapper and validation action the request pipeline runs,
- * without a database.
+ * without a database or service resolution.
  */
 class ProjectRequestBoundaryValidationTest extends SimpleTestCase
 {
-    #[Stub(ServiceResolver::class)]
-    private ServiceResolver|\PHPUnit\Framework\MockObject\Stub $serviceResolver;
-
-    #[Stub(ProjectTaskFieldFilterService::class)]
-    private ProjectTaskFieldFilterService|\PHPUnit\Framework\MockObject\Stub $fieldFilterService;
-
     private RequestMapper $requestMapper;
     private RequestBoundaryProjectController $controller;
     private ValidationPreControllerAction $validationAction;
-    private ValidationPreControllerAction $validationActionWithoutServices;
 
     protected function setUp(): void
     {
         parent::setUp();
         $this->requestMapper = new RequestMapper();
         $this->controller = new RequestBoundaryProjectController();
-        $this->validationAction = new ValidationPreControllerAction(new Validator($this->serviceResolver));
-        $this->validationActionWithoutServices = new ValidationPreControllerAction(
+        $this->validationAction = new ValidationPreControllerAction(
             new Validator(new TestServiceResolver()),
         );
-        $this->serviceResolver
-            ->method('getService')
-            ->willReturnCallback(function (string $identifier): object {
-                self::assertSame(ProjectTaskFieldFilterService::class, $identifier);
-                return $this->fieldFilterService;
-            });
     }
 
     public function testSearchValidatesDatesPriorityOrderAndFilters(): void
     {
         $filters = [7 => 'needle'];
-        $normalizeCalls = [];
-        $this->fieldFilterService
-            ->method('normalize')
-            ->willReturnCallback(function (int $projectId, ?array $fieldValues) use (&$normalizeCalls): array {
-                $normalizeCalls[] = [$projectId, $fieldValues];
-                return [['fieldId' => 7, 'fieldType' => 'text', 'value' => 'needle']];
-            });
-
         $mapped = $this->mapAndValidate(
             $this->createRequest(getParams: [
                 'createdFrom' => '2024-02-29',
@@ -81,63 +56,44 @@ class ProjectRequestBoundaryValidationTest extends SimpleTestCase
         );
         self::assertInstanceOf(TaskSearchRequest::class, $mapped);
         self::assertSame($filters, $mapped->fieldValues);
-        self::assertSame([[5, $filters]], $normalizeCalls);
 
         foreach ([
             ['createdFrom' => '2026-02-30'],
             ['createdTo' => '2026-02-29'],
             ['createdFrom' => '2026-2-3'],
         ] as $invalidDate) {
-            $this->assertBadRequest(
-                'searchTasksAction',
-                [],
-                $invalidDate,
-                withoutServices: true,
-            );
+            $this->assertBadRequest('searchTasksAction', [], $invalidDate);
         }
         $this->assertBadRequest(
             'searchTasksAction',
             [],
             ['priorityMin' => '8', 'priorityMax' => '3'],
-            withoutServices: true,
         );
         $this->assertBadRequest(
             'searchTasksAction',
             [],
             ['fieldValues' => [7 => 'needle']],
-            withoutServices: true,
+        );
+        $this->assertBadRequest(
+            'searchTasksAction',
+            [],
+            ['projectId' => 'abc', 'fieldValues' => [7 => 'needle']],
         );
         $this->assertBadRequest(
             'searchTasksAction',
             [],
             ['projectId' => '5', 'fieldValues' => [0 => 'needle']],
-            withoutServices: true,
         );
         $this->assertBadRequest(
             'searchTasksAction',
             [],
             ['projectId' => '5', 'fieldValues' => [7 => ['nested']]],
-            withoutServices: true,
         );
         $emptyFilters = $this->mapAndValidate(
             $this->createRequest(getParams: ['fieldValues' => []]),
             'searchTasksAction',
-            withoutServices: true,
         );
         self::assertSame([], $emptyFilters->fieldValues);
-    }
-
-    public function testSearchFilterRulesRejectFiltersTheFilterServiceRejects(): void
-    {
-        $this->fieldFilterService
-            ->method('normalize')
-            ->willThrowException(new BadRequestException('A field filter does not belong to this project.'));
-
-        $this->assertBadRequest(
-            'searchTasksAction',
-            [],
-            ['projectId' => '5', 'fieldValues' => [7 => 'needle']],
-        );
     }
 
     public function testTaskCreateValidatesListMapAndInitialStateShapes(): void
@@ -152,7 +108,6 @@ class ProjectRequestBoundaryValidationTest extends SimpleTestCase
                 'initialStates' => ['0005' => 3, 7 => null],
             ]),
             'createTaskAction',
-            withoutServices: true,
         );
         self::assertInstanceOf(TaskCreateRequest::class, $mapped);
         self::assertSame(['0005', 7], $mapped->projectIds);
@@ -165,7 +120,6 @@ class ProjectRequestBoundaryValidationTest extends SimpleTestCase
                 'projectIds' => [5],
             ]),
             'createTaskAction',
-            withoutServices: true,
         );
         self::assertInstanceOf(TaskCreateRequest::class, $minimal);
         self::assertNull($minimal->dependencyIds);
@@ -180,7 +134,6 @@ class ProjectRequestBoundaryValidationTest extends SimpleTestCase
         $this->assertBadRequest(
             'createTaskAction',
             ['title' => 'Task', 'priority' => 5],
-            withoutServices: true,
         );
         foreach ([
             ['projectIds' => []],
@@ -213,7 +166,6 @@ class ProjectRequestBoundaryValidationTest extends SimpleTestCase
             $this->assertBadRequest(
                 'createTaskAction',
                 [...$base, ...$overrides],
-                withoutServices: true,
             );
         }
     }
@@ -226,7 +178,6 @@ class ProjectRequestBoundaryValidationTest extends SimpleTestCase
                 'fieldValues' => ['0007' => 'value', 8 => null],
             ]),
             'updateTaskAction',
-            withoutServices: true,
         );
         self::assertInstanceOf(TaskUpdateRequest::class, $mapped);
         self::assertSame(['0007' => 'value', 8 => null], $mapped->fieldValues);
@@ -241,7 +192,6 @@ class ProjectRequestBoundaryValidationTest extends SimpleTestCase
             $this->assertBadRequest(
                 'updateTaskAction',
                 ['revision' => 1, 'fieldValues' => $fieldValues],
-                withoutServices: true,
             );
         }
     }
@@ -256,7 +206,6 @@ class ProjectRequestBoundaryValidationTest extends SimpleTestCase
             $mapped = $this->mapAndValidate(
                 $this->createRequest($params),
                 'removeStateAction',
-                withoutServices: true,
             );
             self::assertInstanceOf(ProjectStateRemoveRequest::class, $mapped);
         }
@@ -269,11 +218,7 @@ class ProjectRequestBoundaryValidationTest extends SimpleTestCase
             ['stateId' => 5],
             ['stateId' => 'abc', 'replacementStateId' => 6],
         ] as $params) {
-            $this->assertBadRequest(
-                'removeStateAction',
-                $params,
-                withoutServices: true,
-            );
+            $this->assertBadRequest('removeStateAction', $params);
         }
     }
 
@@ -281,13 +226,11 @@ class ProjectRequestBoundaryValidationTest extends SimpleTestCase
         string $handler,
         array $postParams = [],
         ?array $getParams = null,
-        bool $withoutServices = false,
     ): void {
         try {
             $this->mapAndValidate(
                 $this->createRequest($postParams, $getParams),
                 $handler,
-                $withoutServices,
             );
         } catch (BadRequestException $exception) {
             self::assertStringContainsString(
@@ -302,13 +245,12 @@ class ProjectRequestBoundaryValidationTest extends SimpleTestCase
         );
     }
 
-    private function mapAndValidate(Request $request, string $handler, bool $withoutServices = false): ValidatedRequest
+    private function mapAndValidate(Request $request, string $handler): ValidatedRequest
     {
         $mappedRequest = $this->requestMapper->mapRequest($request, $this->controller, $handler);
         self::assertInstanceOf(ValidatedRequest::class, $mappedRequest);
         $handlerArguments = ['request' => $mappedRequest];
-        $action = $withoutServices ? $this->validationActionWithoutServices : $this->validationAction;
-        $action->process($request, $this->controller, $handler, $handlerArguments);
+        $this->validationAction->process($request, $this->controller, $handler, $handlerArguments);
         return $mappedRequest;
     }
 
