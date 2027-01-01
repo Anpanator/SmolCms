@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Core\CliCommand;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use RuntimeException;
 use SmolCms\Data\Constant\CliCommandFlag;
@@ -230,6 +231,30 @@ class WorkerExecutorTest extends SimpleTestCase
             . "Batch size must be a positive integer; default is 100.\n"
         );
         $this->createTestee()->execute(['abc'], true);
+    }
+
+    public static function overflowingBatchSizeProvider(): array
+    {
+        return [
+            'max-plus-one' => [substr((string)PHP_INT_MAX, 0, -1) . '8'],
+            'beyond-max-length' => [(string)PHP_INT_MAX . '0'],
+        ];
+    }
+
+    #[DataProvider('overflowingBatchSizeProvider')]
+    public function testExecute_overflowingBatchSize_printsUsageWithoutProcessing(string $batchSize): void
+    {
+        $this->auditLogCleanupScheduler->expects($this->never())->method('tick')->seal();
+        $this->imageProcessingService
+            ->expects($this->never())
+            ->method('processBatch')
+            ->seal();
+
+        $this->expectOutputString(
+            "Usage: --worker [batch-size]\n"
+            . "Batch size must be a positive integer; default is 100.\n"
+        );
+        $this->createTestee()->execute([$batchSize], true);
     }
 
     public function testHelptext_mentionsFlagAndUsage(): void

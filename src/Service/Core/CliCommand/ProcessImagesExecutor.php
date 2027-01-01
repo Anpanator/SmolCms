@@ -35,10 +35,9 @@ final readonly class ProcessImagesExecutor implements CliCommandExecutor
 
     public function execute(array $arguments, bool $noconfirm = false): void
     {
-        $batchSize = $this->parseBatchSize($arguments);
+        $batchSize = CliArgumentParser::optionalPositiveInteger($arguments, self::DEFAULT_BATCH_SIZE);
         if ($batchSize === null) {
-            echo "Usage: --process-images [batch-size]\n";
-            echo 'Batch size must be a positive integer; default is ' . self::DEFAULT_BATCH_SIZE . ".\n";
+            echo CliArgumentParser::batchSizeUsageMessage('--process-images', self::DEFAULT_BATCH_SIZE);
             return;
         }
 
@@ -63,18 +62,5 @@ final readonly class ProcessImagesExecutor implements CliCommandExecutor
             // exclusion, so only release the advisory lock.
             $lock->release();
         }
-    }
-
-    private function parseBatchSize(array $arguments): ?int
-    {
-        $raw = $arguments[0] ?? null;
-        if ($raw === null) {
-            return self::DEFAULT_BATCH_SIZE;
-        }
-        // Accept only plain positive integer literals ("0" and anything else is invalid).
-        if (!is_string($raw) || !ctype_digit($raw) || (int)$raw < 1) {
-            return null;
-        }
-        return (int)$raw;
     }
 }

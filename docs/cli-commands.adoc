@@ -54,6 +54,10 @@ confirmation prompts; `--reset` and `--no-import-tags` modify `--init-db`.
 | Process one image batch (default 100) and exit.
 |===
 
+Optional `[batch-size]` values and other positive-integer arguments must be
+plain decimal integers that fit in PHP's integer range; invalid or overflowing
+values print the command usage and make no changes.
+
 Migrations are forward-only. Write them to be idempotent where practical and
 take a backup before risky changes.
 

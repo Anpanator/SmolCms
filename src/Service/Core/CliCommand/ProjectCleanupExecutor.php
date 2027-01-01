@@ -3,24 +3,16 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\Core\CliCommand;
 
-use Closure;
 use SmolCms\Data\Constant\CliCommandFlag;
 use SmolCms\Service\Project\ProjectCleanupService;
 
 /** Operator-only whole-project cleanup; the caller must verify a backup first. */
 final class ProjectCleanupExecutor implements CliCommandExecutor
 {
-    private Closure $confirmationInputReader;
+    use ConfirmationPromptTrait;
 
     public function __construct(private ProjectCleanupService $projectCleanupService)
     {
-        $this->confirmationInputReader = static fn(): string|false => fgets(STDIN);
-    }
-
-    /** Injects confirmation input for tests. */
-    public function setConfirmationInputReader(Closure $confirmationInputReader): void
-    {
-        $this->confirmationInputReader = $confirmationInputReader;
     }
 
     public function handles(): CliCommandFlag
@@ -43,9 +35,7 @@ final class ProjectCleanupExecutor implements CliCommandExecutor
 
         if (!$noconfirm) {
             echo 'Delete whole project units: ' . implode(', ', $projectIds) . "\n";
-            echo "This removes their tasks and dependent rows. Proceed? [y/N] ";
-            $input = trim((string)($this->confirmationInputReader)());
-            if (strtolower($input) !== 'y') {
+            if (!$this->confirm('This removes their tasks and dependent rows. Proceed? [y/N] ')) {
                 echo "Aborted.\n";
                 return;
             }
@@ -66,11 +56,11 @@ final class ProjectCleanupExecutor implements CliCommandExecutor
         $projectIds = [];
         foreach ($arguments as $argument) {
             foreach (explode(',', (string)$argument) as $value) {
-                $value = trim($value);
-                if ($value === '' || !ctype_digit($value) || (int)$value < 1) {
+                $projectId = CliArgumentParser::positiveInteger(trim($value));
+                if ($projectId === null) {
                     return null;
                 }
-                $projectIds[] = (int)$value;
+                $projectIds[] = $projectId;
             }
         }
         if ($projectIds === []) {

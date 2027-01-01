@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\Core\CliCommand;
 
-use Closure;
 use PDO;
 use RuntimeException;
 use SmolCms\Data\Constant\CliCommandFlag;
@@ -14,20 +13,13 @@ use Throwable;
 
 final class InitializeDatabaseExecutor implements CliCommandExecutor
 {
-    private Closure $confirmationInputReader;
+    use ConfirmationPromptTrait;
 
     public function __construct(
         private readonly PDO                     $pdo,
         private readonly FileSystemAccessService $fileSystemAccessService,
     )
     {
-        $this->confirmationInputReader = static fn(): string|false => fgets(STDIN);
-    }
-
-    /** Injects confirmation input for destructive-reset tests. */
-    public function setConfirmationInputReader(Closure $confirmationInputReader): void
-    {
-        $this->confirmationInputReader = $confirmationInputReader;
     }
 
     public function handles(): CliCommandFlag
@@ -63,9 +55,7 @@ final class InitializeDatabaseExecutor implements CliCommandExecutor
         $tagsSql = $importTags ? $this->fileSystemAccessService->readFile($tagsFile) : null;
 
         if ($reset && !$noconfirm) {
-            echo "This will drop all tables and reinitialize the database. Proceed? [y/N] ";
-            $input = ($this->confirmationInputReader)();
-            if (!is_string($input) || ($input |> trim(...) |> strtolower(...)) !== 'y') {
+            if (!$this->confirm('This will drop all tables and reinitialize the database. Proceed? [y/N] ')) {
                 echo "Aborted.\n";
                 return;
             }
@@ -75,7 +65,7 @@ final class InitializeDatabaseExecutor implements CliCommandExecutor
             echo "No tables to drop.\n";
         }
 
-        $foreignKeysWereEnabled = $this->disableForeignKeys();
+        $foreignKeysWereEnabled = SqliteSchemaHelper::disableForeignKeys($this->pdo);
         $ownsTransaction = !$this->pdo->inTransaction();
         if ($ownsTransaction) {
             $this->pdo->beginTransaction();
@@ -100,7 +90,7 @@ final class InitializeDatabaseExecutor implements CliCommandExecutor
             }
             throw $throwable;
         } finally {
-            $this->restoreForeignKeys($foreignKeysWereEnabled);
+            SqliteSchemaHelper::restoreForeignKeys($this->pdo, $foreignKeysWereEnabled);
         }
 
         echo "Initialized database from: $initFile\n";
@@ -148,39 +138,19 @@ final class InitializeDatabaseExecutor implements CliCommandExecutor
         );
         $recorded = 0;
 
-        $filenames = [];
-        foreach ($this->fileSystemAccessService->listFiles(MIGRATION_DIR) as $file) {
-            if (str_ends_with($file, '.sql')) {
-                $filenames[] = $file;
-            }
-        }
-        sort($filenames);
-
-        foreach ($filenames as $filename) {
-            $path = MIGRATION_DIR . '/' . $filename;
+        $filenames = SqliteSchemaHelper::migrationFilenames($this->fileSystemAccessService, MIGRATION_DIR);
+        $contents = SqliteSchemaHelper::readMigrationFiles(
+            $this->fileSystemAccessService,
+            MIGRATION_DIR,
+            $filenames,
+        );
+        foreach (SqliteSchemaHelper::checksumsByFilename($contents) as $filename => $checksum) {
             $insert->execute([
                 'filename' => $filename,
-                'checksum' => hash('sha256', $this->fileSystemAccessService->readFile($path)),
+                'checksum' => $checksum,
             ]);
             $recorded += $insert->rowCount();
         }
         return $recorded;
-    }
-
-    private function disableForeignKeys(): bool
-    {
-        $statement = $this->pdo->query('PRAGMA foreign_keys');
-        $enabled = (int)$statement->fetchColumn() === 1;
-        if ($enabled && !$this->pdo->inTransaction()) {
-            $this->pdo->exec('PRAGMA foreign_keys = OFF');
-        }
-        return $enabled;
-    }
-
-    private function restoreForeignKeys(bool $wereEnabled): void
-    {
-        if ($wereEnabled && !$this->pdo->inTransaction()) {
-            $this->pdo->exec('PRAGMA foreign_keys = ON');
-        }
     }
 }

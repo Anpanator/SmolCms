@@ -106,6 +106,8 @@ class AuditLogCleanupExecutorTest extends SimpleTestCase
             'zero' => ['0'],
             'negative' => ['-5'],
             'fractional' => ['1.5'],
+            'max-plus-one' => [substr((string)PHP_INT_MAX, 0, -1) . '8'],
+            'overflow' => [(string)PHP_INT_MAX . '0'],
         ];
     }
 

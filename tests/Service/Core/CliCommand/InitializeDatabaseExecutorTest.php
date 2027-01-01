@@ -121,6 +121,28 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
         );
     }
 
+    public function testExecute_recordsPresentMigrationFilesWithChecksums(): void
+    {
+        $this->dropTables();
+
+        ob_start();
+        $this->initializeDatabaseExecutor->execute(['--no-import-tags']);
+        ob_end_clean();
+
+        $rows = $this->pdo->query('SELECT filename, checksum FROM migration ORDER BY filename')
+            ->fetchAll(PDO::FETCH_KEY_PAIR);
+        $files = glob(MIGRATION_DIR . '/*.sql');
+        self::assertIsArray($files);
+        $expected = [];
+        foreach ($files as $path) {
+            $contents = file_get_contents($path);
+            self::assertIsString($contents);
+            $expected[basename($path)] = hash('sha256', $contents);
+        }
+        ksort($expected);
+        self::assertSame($expected, $rows);
+    }
+
     public function testExecute_resetArgumentDropsTablesAndReinitializes(): void
     {
         $this->pdo->exec("INSERT INTO migration (filename) VALUES ('removed.sql')");
@@ -225,6 +247,25 @@ class InitializeDatabaseExecutorTest extends FunctionalTestCase
             $this->pdo->query('SELECT filename FROM migration')->fetchColumn(),
         );
         self::assertSame(1, (int)$this->pdo->query('SELECT COUNT(*) FROM migration')->fetchColumn());
+    }
+
+    public function testExecute_resetConfirmationFalseInputAbortsWithoutDroppingTables(): void
+    {
+        $this->pdo->exec("INSERT INTO migration (filename) VALUES ('preserved-after-eof.sql')");
+        $this->initializeDatabaseExecutor->setConfirmationInputReader(static fn(): false => false);
+
+        ob_start();
+        $this->initializeDatabaseExecutor->execute(['--reset']);
+        $output = ob_get_clean();
+
+        self::assertSame(
+            "This will drop all tables and reinitialize the database. Proceed? [y/N] Aborted.\n",
+            $output,
+        );
+        self::assertSame(
+            'preserved-after-eof.sql',
+            $this->pdo->query('SELECT filename FROM migration')->fetchColumn(),
+        );
     }
 
     public function testExecute_resetQuotesAwkwardTableIdentifiers(): void

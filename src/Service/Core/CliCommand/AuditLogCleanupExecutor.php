@@ -31,11 +31,15 @@ final readonly class AuditLogCleanupExecutor implements CliCommandExecutor
 
     public function execute(array $arguments, bool $noconfirm = false): void
     {
-        $batchSize = $this->parseBatchSize($arguments);
+        $batchSize = CliArgumentParser::optionalPositiveInteger(
+            $arguments,
+            AuditLogCleanupService::DEFAULT_BATCH_SIZE,
+        );
         if ($batchSize === null) {
-            echo "Usage: --cleanup-audit-log [batch-size]\n";
-            echo 'Batch size must be a positive integer; default is '
-                . AuditLogCleanupService::DEFAULT_BATCH_SIZE . ".\n";
+            echo CliArgumentParser::batchSizeUsageMessage(
+                '--cleanup-audit-log',
+                AuditLogCleanupService::DEFAULT_BATCH_SIZE,
+            );
             return;
         }
 
@@ -57,17 +61,5 @@ final readonly class AuditLogCleanupExecutor implements CliCommandExecutor
         );
         $this->loggingService->log(LogLevel::INFO, 'Audit log cleanup: ' . $message);
         echo $message . "\n";
-    }
-
-    private function parseBatchSize(array $arguments): ?int
-    {
-        $raw = $arguments[0] ?? null;
-        if ($raw === null) {
-            return AuditLogCleanupService::DEFAULT_BATCH_SIZE;
-        }
-        if (!is_string($raw) || !ctype_digit($raw) || (int)$raw < 1) {
-            return null;
-        }
-        return (int)$raw;
     }
 }

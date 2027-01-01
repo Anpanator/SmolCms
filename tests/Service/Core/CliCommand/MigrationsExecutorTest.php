@@ -210,6 +210,68 @@ class MigrationsExecutorTest extends FunctionalTestCase
         $this->assertSame([$tableName], $tables);
     }
 
+    public function testExecute_confirmationAbortLeavesMigrationUnapplied(): void
+    {
+        $filename = '001_' . $this->testToken . '_confirm_abort.sql';
+        $tableName = 'migration_test_' . $this->testToken . '_confirm_abort';
+        $this->addTableMigration($filename, $tableName);
+        $this->testee->setConfirmationInputReader(static fn(): string => "n\n");
+
+        ob_start();
+        $this->testee->execute([], false);
+        $output = ob_get_clean();
+
+        self::assertIsString($output);
+        self::assertStringContainsString(
+            "The following migrations will be executed:\n  $filename\nProceed? [y/N] Aborted.\n",
+            $output,
+        );
+        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM migration WHERE filename = :filename');
+        $statement->execute(['filename' => $filename]);
+        self::assertSame(0, (int)$statement->fetchColumn());
+        $tables = $this->pdo->query(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='$tableName'"
+        )->fetchAll(PDO::FETCH_COLUMN);
+        self::assertSame([], $tables);
+    }
+
+    public function testExecute_confirmationSeamAcceptsTrimmedUppercaseYes(): void
+    {
+        $filename = '001_' . $this->testToken . '_confirm_accept.sql';
+        $tableName = 'migration_test_' . $this->testToken . '_confirm_accept';
+        $this->addTableMigration($filename, $tableName);
+        $this->testee->setConfirmationInputReader(static fn(): string => "  Y \n");
+
+        ob_start();
+        $this->testee->execute([], false);
+        $output = ob_get_clean();
+
+        self::assertIsString($output);
+        self::assertStringContainsString("Executed migration: $filename\n", $output);
+        self::assertStringContainsString("Migrations complete.\n", $output);
+        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM migration WHERE filename = :filename');
+        $statement->execute(['filename' => $filename]);
+        self::assertSame(1, (int)$statement->fetchColumn());
+    }
+
+    public function testExecute_confirmationSeamTreatsFalseInputAsAbort(): void
+    {
+        $filename = '001_' . $this->testToken . '_confirm_eof.sql';
+        $tableName = 'migration_test_' . $this->testToken . '_confirm_eof';
+        $this->addTableMigration($filename, $tableName);
+        $this->testee->setConfirmationInputReader(static fn(): false => false);
+
+        ob_start();
+        $this->testee->execute([], false);
+        $output = ob_get_clean();
+
+        self::assertIsString($output);
+        self::assertStringEndsWith("Proceed? [y/N] Aborted.\n", $output);
+        $statement = $this->pdo->prepare('SELECT COUNT(*) FROM migration WHERE filename = :filename');
+        $statement->execute(['filename' => $filename]);
+        self::assertSame(0, (int)$statement->fetchColumn());
+    }
+
     public function testExecute_doesNotRerunAlreadyExecutedMigration(): void
     {
         $filename = '001_' . $this->testToken . '_duplicate.sql';

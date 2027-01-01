@@ -51,6 +51,19 @@ class ProjectCleanupExecutorTest extends SimpleTestCase
         self::assertSame("Usage: --delete-projects <id>[,<id>...]\n", $output);
     }
 
+    public function testExecuteRejectsOverflowingIdsWithoutCallingService(): void
+    {
+        $this->cleanupService
+            ->expects(self::never())
+            ->method('deleteWholeProjects');
+
+        ob_start();
+        $this->testee->execute([(string)PHP_INT_MAX . '0'], true);
+        $output = ob_get_clean();
+
+        self::assertSame("Usage: --delete-projects <id>[,<id>...]\n", $output);
+    }
+
     public function testExecuteCanAbortAtConfirmation(): void
     {
         $this->cleanupService

@@ -20,14 +20,15 @@ use Throwable;
  * applied file abort the run. New migration files run in filename order inside
  * a transaction unless the file manages its own transaction.
  */
-final readonly class MigrationsExecutor implements CliCommandExecutor
+final class MigrationsExecutor implements CliCommandExecutor
 {
+    use ConfirmationPromptTrait;
+
     public function __construct(
-        private string                  $migrationDir,
-        private PDO                     $pdo,
-        private FileSystemAccessService $fileSystemAccessService,
-    )
-    {
+        private readonly string $migrationDir,
+        private readonly PDO $pdo,
+        private readonly FileSystemAccessService $fileSystemAccessService,
+    ) {
     }
 
     public function handles(): CliCommandFlag
@@ -42,34 +43,42 @@ final readonly class MigrationsExecutor implements CliCommandExecutor
 
     public function execute(array $arguments, bool $noconfirm = false): void
     {
-        $files = $this->findMigrationFiles();
-        if ($files === null) {
+        try {
+            $filenames = SqliteSchemaHelper::migrationFilenames(
+                $this->fileSystemAccessService,
+                $this->migrationDir,
+            );
+        } catch (FileAccessException) {
+            echo "Migration directory not found: {$this->migrationDir}" . PHP_EOL;
             return;
         }
-        if ($files === []) {
+        if ($filenames === []) {
             echo "No migration files found.\n";
             return;
         }
 
         $this->ensureLedger();
         $executed = $this->getExecutedMigrations();
-        $this->backfillLegacyChecksums($files, $executed);
-        $this->assertAppliedChecksumsUnchanged($files, $executed);
+        $contents = SqliteSchemaHelper::readMigrationFiles(
+            $this->fileSystemAccessService,
+            $this->migrationDir,
+            $filenames,
+        );
+        $checksums = SqliteSchemaHelper::checksumsByFilename($contents);
+        $this->backfillLegacyChecksums($checksums, $executed);
+        $this->assertAppliedChecksumsUnchanged($checksums, $executed);
 
         $pending = [];
-        foreach ($files as $file) {
-            $filename = basename($file);
+        foreach ($filenames as $filename) {
             if (array_key_exists($filename, $executed)) {
                 continue;
             }
-
-            $sql = $this->fileSystemAccessService->readFile($file);
-            if (trim($sql) === '') {
+            if (trim($contents[$filename]) === '') {
                 echo "Skipping empty migration: $filename\n";
                 continue;
             }
 
-            $pending[] = $file;
+            $pending[] = $filename;
         }
 
         if ($pending === []) {
@@ -79,49 +88,25 @@ final readonly class MigrationsExecutor implements CliCommandExecutor
 
         if (!$noconfirm) {
             echo "The following migrations will be executed:\n";
-            foreach ($pending as $file) {
-                echo '  ' . basename($file) . "\n";
+            foreach ($pending as $filename) {
+                echo '  ' . $filename . "\n";
             }
-            echo "Proceed? [y/N] ";
-            $input = trim((string)fgets(STDIN));
-            if (strtolower($input) !== 'y') {
+            if (!$this->confirm('Proceed? [y/N] ')) {
                 echo "Aborted.\n";
                 return;
             }
         }
 
-        $foreignKeysWereEnabled = $this->disableForeignKeysForMigrations();
+        $foreignKeysWereEnabled = SqliteSchemaHelper::disableForeignKeys($this->pdo);
         try {
-            foreach ($pending as $file) {
-                $this->applyMigration($file);
+            foreach ($pending as $filename) {
+                $this->applyMigration($filename, $contents[$filename], $checksums[$filename]);
             }
         } finally {
-            $this->restoreForeignKeys($foreignKeysWereEnabled);
+            SqliteSchemaHelper::restoreForeignKeys($this->pdo, $foreignKeysWereEnabled);
         }
 
         echo "Migrations complete.\n";
-    }
-
-    /**
-     * @return list<string>|null Null means the migration directory is missing.
-     */
-    private function findMigrationFiles(): ?array
-    {
-        try {
-            $migrationFiles = $this->fileSystemAccessService->listFiles($this->migrationDir);
-        } catch (FileAccessException) {
-            echo "Migration directory not found: {$this->migrationDir}" . PHP_EOL;
-            return null;
-        }
-
-        $files = [];
-        foreach ($migrationFiles as $file) {
-            if (str_ends_with($file, '.sql')) {
-                $files[] = $this->migrationDir . '/' . $file;
-            }
-        }
-        sort($files);
-        return $files;
     }
 
     private function ensureLedger(): void
@@ -151,12 +136,11 @@ final readonly class MigrationsExecutor implements CliCommandExecutor
      * Old ledgers have no checksums. Backfill them from the current file content
      * once, then treat any later change as a checksum mismatch.
      *
-     * @param list<string> $files
+     * @param array<string, string> $checksums
      * @param array<string, string|null> $executed
      */
-    private function backfillLegacyChecksums(array $files, array &$executed): void
+    private function backfillLegacyChecksums(array $checksums, array &$executed): void
     {
-        $checksums = $this->checksumsByFilename($files);
         $update = $this->pdo->prepare('UPDATE migration SET checksum = :checksum WHERE filename = :filename');
         foreach ($executed as $filename => $checksum) {
             if ($checksum !== null || !isset($checksums[$filename])) {
@@ -168,12 +152,11 @@ final readonly class MigrationsExecutor implements CliCommandExecutor
     }
 
     /**
-     * @param list<string> $files
+     * @param array<string, string> $checksums
      * @param array<string, string|null> $executed
      */
-    private function assertAppliedChecksumsUnchanged(array $files, array $executed): void
+    private function assertAppliedChecksumsUnchanged(array $checksums, array $executed): void
     {
-        $checksums = $this->checksumsByFilename($files);
         foreach ($executed as $filename => $checksum) {
             if ($checksum === null || !isset($checksums[$filename])) {
                 continue;
@@ -187,24 +170,8 @@ final readonly class MigrationsExecutor implements CliCommandExecutor
         }
     }
 
-    /**
-     * @param list<string> $files
-     * @return array<string, string>
-     */
-    private function checksumsByFilename(array $files): array
+    private function applyMigration(string $filename, string $sql, string $checksum): void
     {
-        $checksums = [];
-        foreach ($files as $file) {
-            $checksums[basename($file)] = hash('sha256', $this->fileSystemAccessService->readFile($file));
-        }
-        return $checksums;
-    }
-
-    private function applyMigration(string $file): void
-    {
-        $filename = basename($file);
-        $sql = $this->fileSystemAccessService->readFile($file);
-        $checksum = hash('sha256', $sql);
         $ownsTransaction = !$this->hasOwnTransaction($sql) && !$this->pdo->inTransaction();
 
         if ($ownsTransaction) {
@@ -269,23 +236,6 @@ final readonly class MigrationsExecutor implements CliCommandExecutor
             }
         }
         return false;
-    }
-
-    private function disableForeignKeysForMigrations(): bool
-    {
-        $statement = $this->pdo->query('PRAGMA foreign_keys');
-        $enabled = (int)$statement->fetchColumn() === 1;
-        if ($enabled && !$this->pdo->inTransaction()) {
-            $this->pdo->exec('PRAGMA foreign_keys = OFF');
-        }
-        return $enabled;
-    }
-
-    private function restoreForeignKeys(bool $wereEnabled): void
-    {
-        if ($wereEnabled && !$this->pdo->inTransaction()) {
-            $this->pdo->exec('PRAGMA foreign_keys = ON');
-        }
     }
 
     private function recordMigration(string $filename, string $checksum): void
