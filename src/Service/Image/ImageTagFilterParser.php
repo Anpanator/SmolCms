@@ -4,15 +4,13 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\Image;
 
-use DateTimeImmutable;
-use DateTimeZone;
 use InvalidArgumentException;
-use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\ImageOrientation;
 use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\MetaTag;
 use SmolCms\Data\Constant\MetaTagComparison;
 use SmolCms\Service\Tag\TagName;
+use SmolCms\Service\Validation\CalendarDate;
 
 /**
  * Parses the comma-separated image-list tag search into regular tag filters and
@@ -21,8 +19,6 @@ use SmolCms\Service\Tag\TagName;
  */
 final readonly class ImageTagFilterParser
 {
-    private const string DATE_PATTERN = '/^\d{4}-\d{2}-\d{2}$/';
-
     public function parse(?string $expression): ImageTagFilter
     {
         if ($expression === null) {
@@ -157,17 +153,7 @@ final readonly class ImageTagFilterParser
 
     private static function parseDate(string $value): ?string
     {
-        if (preg_match(self::DATE_PATTERN, $value) !== 1) {
-            return null;
-        }
-        $date = DateTimeImmutable::createFromFormat(
-            '!' . DateTimeFormat::DATE,
-            $value,
-            new DateTimeZone('UTC'),
-        );
-        if ($date === false || $date->format(DateTimeFormat::DATE) !== $value) {
-            return null;
-        }
-        return $value;
+        $date = CalendarDate::tryParse($value);
+        return $date === null ? null : CalendarDate::format($date);
     }
 }

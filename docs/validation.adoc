@@ -23,8 +23,11 @@ readonly class UserSettingsUpdateRequest extends ValidatedRequest
 `ValidateStringSize` measures Unicode code points and rejects malformed UTF-8;
 `trim: true` trims surrounding whitespace (not used for passwords).
 `ValidateTagName` and `ValidateCategoryName` share their rules with the tag
-services through `TagName`. `ValidateEnumValue(MyEnum::class)` validates enum
-backing values. `ValidateWebAuthnAssertion` validates WebAuthn assertion JSON
+services through `TagName`. `ValidateCalendarDate` and the date parsers in the
+expense calculator, image meta filters, project fields, and task search share
+`CalendarDate`, so they accept exactly the same real `YYYY-MM-DD` calendar dates
+(leap days included, impossible dates rejected).
+`ValidateEnumValue(MyEnum::class)` validates enum backing values. `ValidateWebAuthnAssertion` validates WebAuthn assertion JSON
 shapes, field sizes, and canonical base64url encoding. `ValidateWebAuthnRegistration`
 validates browser registration credential JSON shapes, field sizes, canonical
 base64url encoding, and transports. Credential names are trimmed and limited to

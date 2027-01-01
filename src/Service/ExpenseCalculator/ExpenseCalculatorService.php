@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\ExpenseCalculator;
 
-use DateTimeImmutable;
-use DateTimeZone;
 use InvalidArgumentException;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\ExpenseCalculatorLimits;
@@ -18,6 +16,7 @@ use SmolCms\Exception\InvalidStateException;
 use SmolCms\Service\Core\Clock;
 use SmolCms\Service\DB\ExpenseCalculationEntityService;
 use SmolCms\Service\DB\ExpenseTransactionEntityService;
+use SmolCms\Service\Validation\CalendarDate;
 
 /**
  * Private expense calculations, their transactions, and on-demand period
@@ -412,20 +411,12 @@ readonly class ExpenseCalculatorService
 
     private static function parseDateInput(mixed $value, string $name): string
     {
-        if (!is_string($value)
-            || preg_match(ExpenseCalculatorLimits::DATE_PATTERN, $value) !== 1) {
-            throw new InvalidArgumentException("The $name must be a valid YYYY-MM-DD date.");
-        }
-        $date = DateTimeImmutable::createFromFormat(
-            '!' . ExpenseCalculatorLimits::DATE_FORMAT,
-            $value,
-            new DateTimeZone('UTC'),
-        );
-        if ($date === false || $date->format(ExpenseCalculatorLimits::DATE_FORMAT) !== $value) {
+        $date = is_string($value) ? CalendarDate::tryParse($value) : null;
+        if ($date === null) {
             throw new InvalidArgumentException("The $name must be a valid YYYY-MM-DD date.");
         }
 
-        return $value;
+        return CalendarDate::format($date);
     }
 
     /**

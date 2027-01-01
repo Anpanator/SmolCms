@@ -4,8 +4,6 @@ declare(strict_types=1);
 namespace SmolCms\Service\DB;
 
 use DateTime;
-use DateTimeImmutable;
-use DateTimeZone;
 use InvalidArgumentException;
 use PDO;
 use SmolCms\Data\Constant\DateTimeFormat;
@@ -22,6 +20,7 @@ use SmolCms\Service\Image\ImageProcessingPolicy;
 use SmolCms\Service\Image\ImageTagFilter;
 use SmolCms\Service\Image\MetaTagCondition;
 use SmolCms\Service\Tag\TagAssociationService;
+use SmolCms\Service\Validation\CalendarDate;
 
 readonly class ImageEntityService extends EntityService
 {
@@ -1015,14 +1014,8 @@ readonly class ImageEntityService extends EntityService
         if (!is_string($condition->value)) {
             throw new InvalidArgumentException('Date filter value must be a string.');
         }
-        $day = DateTimeImmutable::createFromFormat(
-            '!' . DateTimeFormat::DATE,
-            $condition->value,
-            new DateTimeZone('UTC'),
-        );
-        if ($day === false) {
-            throw new InvalidArgumentException('Date filter value must be a valid calendar date.');
-        }
+        $day = CalendarDate::tryParse($condition->value)
+            ?? throw new InvalidArgumentException('Date filter value must be a valid calendar date.');
         $dayStart = $day->format(DateTimeFormat::SQL);
         $nextDayStart = $day->modify('+1 day')->format(DateTimeFormat::SQL);
 

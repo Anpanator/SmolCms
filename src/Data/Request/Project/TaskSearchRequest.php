@@ -11,6 +11,7 @@ use SmolCms\Service\OpenApi\Attribute\OpenApiProperty;
 use SmolCms\Service\Validation\Attribute\ValidateIntegerString;
 use SmolCms\Service\Validation\Attribute\ValidateRegex;
 use SmolCms\Service\Validation\Attribute\ValidateStringSize;
+use SmolCms\Service\Validation\CalendarDate;
 
 readonly class TaskSearchRequest extends ValidatedRequest
 {
@@ -47,10 +48,10 @@ readonly class TaskSearchRequest extends ValidatedRequest
         #[OpenApiProperty(description: 'Maximum priority filter (1 is highest, 10 is lowest).')]
         public ?string $priorityMax = null,
         #[FromQuery]
-        #[ValidateRegex('/^\d{4}-\d{2}-\d{2}$/')]
+        #[ValidateRegex(CalendarDate::PATTERN)]
         public ?string $createdFrom = null,
         #[FromQuery]
-        #[ValidateRegex('/^\d{4}-\d{2}-\d{2}$/')]
+        #[ValidateRegex(CalendarDate::PATTERN)]
         public ?string $createdTo = null,
         #[FromQuery]
         #[ValidateIntegerString(min: 1, max: 1_000_000_000)]

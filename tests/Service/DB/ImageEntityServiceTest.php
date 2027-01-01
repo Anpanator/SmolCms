@@ -4,14 +4,20 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\DB;
 
 use DateTime;
+use InvalidArgumentException;
 use SmolCms\Data\Constant\ImageFileVariant;
 use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
+use SmolCms\Data\Constant\MetaTag;
+use SmolCms\Data\Constant\MetaTagComparison;
 use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\Image\ImageProcessingPolicy;
+use SmolCms\Service\Image\ImageTagFilter;
+use SmolCms\Service\Image\MetaTagCondition;
 use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Tag\TagService;
+use SmolCms\TestUtils\AssertThrowsTrait;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
@@ -19,6 +25,7 @@ use SmolCms\TestUtils\UserFixtureTrait;
 
 class ImageEntityServiceTest extends FunctionalTestCase
 {
+    use AssertThrowsTrait;
     use UserFixtureTrait;
 
     #[Autowire]
@@ -896,6 +903,39 @@ class ImageEntityServiceTest extends FunctionalTestCase
         );
         self::assertSame(2, $this->imageEntityService->countVisible([], null, false));
         self::assertSame(6, $this->imageEntityService->countVisible([], $viewerId, false));
+    }
+
+    public function testMetaDateFilterAcceptsLeapDayAndRejectsImpossibleDate(): void
+    {
+        $uploaderId = $this->createUploader('meta-date');
+        $leapDay = $this->makeEntity(
+            status: ImageStatus::ACCEPTED,
+            uploadDate: new DateTime('2024-02-29 12:00:00'),
+            userId: $uploaderId,
+        );
+        $nextDay = $this->makeEntity(
+            status: ImageStatus::ACCEPTED,
+            uploadDate: new DateTime('2024-03-01 12:00:00'),
+            userId: $uploaderId,
+        );
+        $this->imageEntityService->saveAsNew($leapDay);
+        $this->imageEntityService->saveAsNew($nextDay);
+
+        $leapFilter = ImageTagFilter::fromParts([], [], [
+            new MetaTagCondition(MetaTag::DATE, MetaTagComparison::EQUALS, false, '2024-02-29'),
+        ]);
+        self::assertSame(
+            [$leapDay->getId()],
+            self::imageIds($this->imageEntityService->findAcceptedPage(10, 0, [], null, $leapFilter)),
+        );
+
+        $impossibleFilter = ImageTagFilter::fromParts([], [], [
+            new MetaTagCondition(MetaTag::DATE, MetaTagComparison::EQUALS, false, '2024-02-30'),
+        ]);
+        $this->assertThrows(
+            InvalidArgumentException::class,
+            fn() => $this->imageEntityService->findAcceptedPage(10, 0, [], null, $impossibleFilter),
+        );
     }
 
     /** @param list<ImageEntity> $images @return list<int|null> */

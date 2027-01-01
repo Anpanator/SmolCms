@@ -126,9 +126,6 @@ class ExpenseCalculatorSchemaTest extends SimpleTestCase
         self::assertSame(31, ExpenseCalculatorLimits::MAX_DAY_OF_MONTH);
         self::assertSame(1, ExpenseCalculatorLimits::MIN_MONTH);
         self::assertSame(12, ExpenseCalculatorLimits::MAX_MONTH);
-        self::assertSame('Y-m-d', ExpenseCalculatorLimits::DATE_FORMAT);
-        self::assertSame(1, preg_match(ExpenseCalculatorLimits::DATE_PATTERN, '2026-12-28'));
-        self::assertSame(0, preg_match(ExpenseCalculatorLimits::DATE_PATTERN, '2026-2-8'));
     }
 
     public function testCurrencyDefaultsToEurAndRejectsUnsupportedCurrencies(): void

@@ -3,9 +3,9 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\Project;
 
-use DateTimeImmutable;
 use SmolCms\Data\Constant\ProjectFieldType;
 use SmolCms\Exception\ProjectTaskValidationException;
+use SmolCms\Service\Validation\CalendarDate;
 
 /**
  * Shared normalization rules for dynamic project field values. Task saves and
@@ -95,11 +95,11 @@ final class ProjectFieldValueRules
             throw new ProjectTaskValidationException('Date field value must use Y-m-d.');
         }
         $normalized = trim($value);
-        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $normalized);
-        if ($date === false || $date->format('Y-m-d') !== $normalized) {
+        $date = CalendarDate::tryParse($normalized);
+        if ($date === null) {
             throw new ProjectTaskValidationException('Date field value must use Y-m-d.');
         }
-        return $normalized;
+        return CalendarDate::format($date);
     }
 
     /** @param list<string> $options */

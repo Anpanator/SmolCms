@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Service\Validation\Attribute;
 
 use Attribute;
-use DateTimeImmutable;
-use DateTimeZone;
-use SmolCms\Data\Constant\ExpenseCalculatorLimits;
+use SmolCms\Service\Validation\CalendarDate;
 use SmolCms\Service\Validation\ValidationContext;
 
 /**
@@ -24,15 +22,7 @@ final readonly class ValidateCalendarDate implements PropertyValidationAttribute
 
     public static function isValid(mixed $value): bool
     {
-        if (!is_string($value) || preg_match(ExpenseCalculatorLimits::DATE_PATTERN, $value) !== 1) {
-            return false;
-        }
-        $date = DateTimeImmutable::createFromFormat(
-            '!' . ExpenseCalculatorLimits::DATE_FORMAT,
-            $value,
-            new DateTimeZone('UTC'),
-        );
-        return $date !== false && $date->format(ExpenseCalculatorLimits::DATE_FORMAT) === $value;
+        return is_string($value) && CalendarDate::tryParse($value) !== null;
     }
 
     public function getErrorMessage(): string

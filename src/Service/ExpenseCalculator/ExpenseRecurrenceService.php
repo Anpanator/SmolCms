@@ -11,6 +11,7 @@ use SmolCms\Data\Constant\ExpenseCalculatorLimits;
 use SmolCms\Data\Constant\ExpenseRecurrenceInterval;
 use SmolCms\Data\Constant\ExpenseTransactionType;
 use SmolCms\Data\Persistence\ExpenseTransactionEntity;
+use SmolCms\Service\Validation\CalendarDate;
 
 /**
  * Expands expense calculator transactions into occurrences and builds weekly,
@@ -108,8 +109,8 @@ final class ExpenseRecurrenceService
         $start = self::parseDate(sprintf('%04d-01-04', $isoYear))
             ->setISODate($isoYear, $weekNumber, 1);
         return [
-            'startDate' => $start->format('Y-m-d'),
-            'endDate' => $start->modify('+6 days')->format('Y-m-d'),
+            'startDate' => CalendarDate::format($start),
+            'endDate' => CalendarDate::format($start->modify('+6 days')),
         ];
     }
 
@@ -255,7 +256,7 @@ final class ExpenseRecurrenceService
         if ($startDate < $rangeStart || $startDate > $rangeEnd) {
             return [];
         }
-        return [$startDate->format('Y-m-d')];
+        return [CalendarDate::format($startDate)];
     }
 
     /**
@@ -287,7 +288,7 @@ final class ExpenseRecurrenceService
             if ($candidateDay > $rangeEndDay) {
                 break;
             }
-            $dates[] = self::dateFromDayNumber($candidateDay)->format('Y-m-d');
+            $dates[] = CalendarDate::format(self::dateFromDayNumber($candidateDay));
         }
         return $dates;
     }
@@ -314,8 +315,8 @@ final class ExpenseRecurrenceService
         $delta = $rangeStartMonth - $anchorMonth;
         $firstPeriod = $delta > 0 ? intdiv($delta + $frequency - 1, $frequency) : 0;
 
-        $rangeStartString = $rangeStart->format('Y-m-d');
-        $rangeEndString = $rangeEnd->format('Y-m-d');
+        $rangeStartString = CalendarDate::format($rangeStart);
+        $rangeEndString = CalendarDate::format($rangeEnd);
         $dates = [];
         for ($period = $firstPeriod; ; $period++) {
             $monthIndex = $anchorMonth + ($period * $frequency);
@@ -360,8 +361,8 @@ final class ExpenseRecurrenceService
         $delta = $rangeStartYear - $anchorYear;
         $firstPeriod = $delta > 0 ? intdiv($delta + $frequency - 1, $frequency) : 0;
 
-        $rangeStartString = $rangeStart->format('Y-m-d');
-        $rangeEndString = $rangeEnd->format('Y-m-d');
+        $rangeStartString = CalendarDate::format($rangeStart);
+        $rangeEndString = CalendarDate::format($rangeEnd);
         $dates = [];
         for ($period = $firstPeriod; ; $period++) {
             $year = $anchorYear + ($period * $frequency);
@@ -498,11 +499,8 @@ final class ExpenseRecurrenceService
 
     private static function parseDate(string $value): DateTimeImmutable
     {
-        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value, new DateTimeZone('UTC'));
-        if ($date === false || $date->format('Y-m-d') !== $value) {
-            throw new InvalidArgumentException("Invalid date '$value'; expected a valid YYYY-MM-DD date.");
-        }
-        return $date;
+        return CalendarDate::tryParse($value, new DateTimeZone('UTC'))
+            ?? throw new InvalidArgumentException("Invalid date '$value'; expected a valid YYYY-MM-DD date.");
     }
 
     private static function dayNumber(DateTimeImmutable $date): int

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace SmolCms\Service\Project;
 
 use DateTime;
-use DateTimeImmutable;
 use PDO;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\ProjectStateKind;
@@ -34,6 +33,7 @@ use SmolCms\Service\DB\TaskCommentEntityService;
 use SmolCms\Service\DB\TaskDependencyEntityService;
 use SmolCms\Service\DB\TaskEntityService;
 use SmolCms\Service\DB\TaskFieldValueEntityService;
+use SmolCms\Service\Validation\CalendarDate;
 use Throwable;
 
 /**
@@ -1513,11 +1513,14 @@ readonly class TaskService extends EntityService
         if ($value === null || $value === '') {
             return null;
         }
-        if (!is_string($value) || preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) !== 1) {
+        if (!is_string($value)) {
             throw new ProjectTaskValidationException("$name must use Y-m-d.");
         }
-        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
-        if ($date === false || $date->format('Y-m-d') !== $value) {
+        $date = CalendarDate::tryParse($value);
+        if ($date === null) {
+            if (!CalendarDate::matchesFormat($value)) {
+                throw new ProjectTaskValidationException("$name must use Y-m-d.");
+            }
             throw new ProjectTaskValidationException("$name must be a valid date.");
         }
         if ($exclusive) {

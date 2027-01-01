@@ -25,9 +25,6 @@ final class ExpenseCalculatorLimits
     public const int MIN_MONTH = 1;
     public const int MAX_MONTH = 12;
 
-    public const string DATE_FORMAT = 'Y-m-d';
-    public const string DATE_PATTERN = '/^\d{4}-\d{2}-\d{2}$/';
-
     private function __construct()
     {
     }

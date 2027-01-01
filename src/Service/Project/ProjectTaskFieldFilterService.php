@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace SmolCms\Service\Project;
 
-use DateTimeImmutable;
 use SmolCms\Data\Constant\ProjectFieldType;
 use SmolCms\Data\Persistence\ProjectTaskFieldEntity;
 use SmolCms\Exception\BadRequestException;
 use SmolCms\Service\DB\ProjectTaskFieldEntityService;
+use SmolCms\Service\Validation\CalendarDate;
 
 /**
  * Normalizes custom-field filter values against one project's field
@@ -140,12 +140,12 @@ readonly class ProjectTaskFieldFilterService
         if ($normalized === '') {
             return null;
         }
-        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $normalized);
-        if ($date === false || $date->format('Y-m-d') !== $normalized) {
+        $date = CalendarDate::tryParse($normalized);
+        if ($date === null) {
             throw new BadRequestException('Date field filters must use Y-m-d.');
         }
 
-        return $normalized;
+        return CalendarDate::format($date);
     }
 
     private static function normalizeSelect(ProjectTaskFieldEntity $field, mixed $value): ?string
