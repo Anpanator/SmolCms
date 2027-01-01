@@ -7,7 +7,6 @@ namespace SmolCms\Test\Service\Core\Session;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
-use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Service\Core\RequestInput;
@@ -18,11 +17,11 @@ use SmolCms\Service\Validation\Validator;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
-use SmolCms\TestUtils\UserFixtureTrait;
+use SmolCms\TestUtils\WebAuthnTestTrait;
 
 class WebAuthnSessionFunctionalTest extends FunctionalTestCase
 {
-    use UserFixtureTrait;
+    use WebAuthnTestTrait;
 
     #[Autowire]
     private SessionService $sessionService;
@@ -50,12 +49,7 @@ class WebAuthnSessionFunctionalTest extends FunctionalTestCase
 
     protected function tearDown(): void
     {
-        if (session_status() === PHP_SESSION_ACTIVE) {
-            $_SESSION = [];
-            session_destroy();
-        }
-        session_id('');
-        $_SESSION = [];
+        $this->resetSession();
         parent::tearDown();
     }
 
@@ -239,21 +233,6 @@ class WebAuthnSessionFunctionalTest extends FunctionalTestCase
 
     private function createSessionUser(string $suffix): UserEntity
     {
-        return $this->createUserFixture(
-            'webauthn-session-' . $suffix . '-' . bin2hex(random_bytes(4)),
-            'WebAuthn Session ' . $suffix,
-        );
-    }
-
-    private function signIn(UserEntity $user): void
-    {
-        if (session_status() !== PHP_SESSION_ACTIVE) {
-            $this->sessionService->startSession();
-        }
-        $this->sessionService->setAuthenticatedUserData(new SessionUserData(
-            IdTestUtils::requireId($user->getId()),
-            $user->getDisplayName(),
-            $user->getAccessLevel(),
-        ));
+        return $this->createWebAuthnTestUser('webauthn-session', 'WebAuthn Session', $suffix);
     }
 }

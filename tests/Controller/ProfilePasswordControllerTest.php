@@ -7,20 +7,15 @@ namespace SmolCms\Test\Controller;
 use DateTime;
 use PDO;
 use SmolCms\Data\Business\Service;
-use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
-use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Persistence\WebAuthnCredentialEntity;
-use SmolCms\Data\Request\Request;
-use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Clock;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
-use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\DB\WebAuthnCredentialEntityService;
 use SmolCms\Service\WebAuthn\Base64Url;
@@ -29,14 +24,11 @@ use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\TestLogFiles;
 use SmolCms\TestUtils\TestServices\ControllableClock;
-use SmolCms\TestUtils\UserFixtureTrait;
-use SmolCms\TestUtils\WebAuthnCredentialFixtureTrait;
-use SmolCms\TestUtils\WebAuthnTestUtils;
+use SmolCms\TestUtils\WebAuthnTestTrait;
 
 class ProfilePasswordControllerTest extends FunctionalTestCase
 {
-    use UserFixtureTrait;
-    use WebAuthnCredentialFixtureTrait;
+    use WebAuthnTestTrait;
 
     private const string OLD_PASSWORD = 'secure-password-123';
     private const string NEW_PASSWORD = 'new-secure-password-456';
@@ -45,9 +37,6 @@ class ProfilePasswordControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private SessionService $sessionService;
-
-    #[Autowire]
-    private AuditLogQueryService $auditLogQueryService;
 
     #[Autowire]
     private ApiKeyService $apiKeyService;
@@ -112,7 +101,7 @@ class ProfilePasswordControllerTest extends FunctionalTestCase
         );
         $this->assertEmptyError(HttpStatus::UNAUTHORIZED, $apiKeyOnly);
 
-        $this->signIn($user);
+        $this->signInFresh($user);
         $csrfToken = $this->sessionService->getCsrfToken();
         self::assertIsString($csrfToken);
 
@@ -153,7 +142,7 @@ class ProfilePasswordControllerTest extends FunctionalTestCase
         $user = $this->createUser('success');
         $userId = IdTestUtils::requireId($user->getId());
         $body = ['newPassword' => self::NEW_PASSWORD, 'newPasswordRepeat' => self::NEW_PASSWORD];
-        $this->signIn($user);
+        $this->signInFresh($user);
         $sessionUser = $this->sessionService->getUserData();
         self::assertNotNull($sessionUser);
         $sessionId = session_id();
@@ -260,7 +249,7 @@ class ProfilePasswordControllerTest extends FunctionalTestCase
         $userId = IdTestUtils::requireId($user->getId());
         $credentialId = Base64Url::encode($rawCredentialId);
         $body = ['newPassword' => self::NEW_PASSWORD, 'newPasswordRepeat' => self::NEW_PASSWORD];
-        $this->signIn($user);
+        $this->signInFresh($user);
 
         $this->assertEmptyError(
             HttpStatus::PRECONDITION_REQUIRED,
@@ -336,7 +325,7 @@ class ProfilePasswordControllerTest extends FunctionalTestCase
     {
         $user = $this->createUser('validation');
         $userId = IdTestUtils::requireId($user->getId());
-        $this->signIn($user);
+        $this->signInFresh($user);
         $this->sessionService->setWebAuthnReauthConfirmation($userId);
 
         $invalidBodies = [
@@ -383,7 +372,7 @@ class ProfilePasswordControllerTest extends FunctionalTestCase
     {
         $user = $this->createUser('nul-validation');
         $userId = IdTestUtils::requireId($user->getId());
-        $this->signIn($user);
+        $this->signInFresh($user);
         $this->sessionService->setWebAuthnReauthConfirmation($userId);
 
         $jsonBody = json_encode([
@@ -417,7 +406,7 @@ class ProfilePasswordControllerTest extends FunctionalTestCase
     {
         $user = $this->createUser('failed-update');
         $userId = IdTestUtils::requireId($user->getId());
-        $this->signIn($user);
+        $this->signInFresh($user);
         $this->sessionService->setWebAuthnReauthConfirmation($userId);
         $body = ['newPassword' => self::NEW_PASSWORD, 'newPasswordRepeat' => self::NEW_PASSWORD];
         $this->pdo->exec(
@@ -446,10 +435,11 @@ class ProfilePasswordControllerTest extends FunctionalTestCase
 
     private function createUser(string $suffix): UserEntity
     {
-        return $this->createUserFixture(
-            'profile-password-' . $suffix . '-' . bin2hex(random_bytes(4)),
-            'Profile Password ' . $suffix,
-            password: $this->hashTestPassword(self::OLD_PASSWORD),
+        return $this->createWebAuthnTestUser(
+            'profile-password',
+            'Profile Password',
+            $suffix,
+            self::OLD_PASSWORD,
         );
     }
 
@@ -459,122 +449,12 @@ class ProfilePasswordControllerTest extends FunctionalTestCase
     private function createUserWithKey(string $rawCredentialId): array
     {
         $user = $this->createUser('two-factor');
-        $userId = IdTestUtils::requireId($user->getId());
-        $credential = $this->createWebAuthnCredentialFixture(
-            userId: $userId,
-            credentialId: Base64Url::encode($rawCredentialId),
-            publicKey: WebAuthnTestUtils::expectedSpkiBase64Url('ES256'),
-            algorithm: WebAuthnCredentialEntity::ALGORITHM_ES256,
-            signCount: 0,
+        $credential = $this->createWebAuthnCredentialForAlgorithm(
+            $user,
+            $rawCredentialId,
+            'ES256',
             name: 'Password Key',
-            transports: 'usb',
-            createdAt: new DateTime('2026-12-30 09:00:00'),
         );
         return [$user, $credential];
-    }
-
-    private function signIn(UserEntity $user): void
-    {
-        $this->resetSession();
-        $this->sessionService->startSessionForLogin();
-        $this->sessionService->setAuthenticatedUserData(new SessionUserData(
-            IdTestUtils::requireId($user->getId()),
-            $user->getDisplayName(),
-            $user->getAccessLevel(),
-        ));
-    }
-
-    private function resetSession(): void
-    {
-        if (session_status() === PHP_SESSION_ACTIVE) {
-            $_SESSION = [];
-            session_destroy();
-        }
-        session_id('');
-        $_SESSION = [];
-    }
-
-    /**
-     * @param array<string, mixed>|null $postParams
-     * @param array<string, string> $headers
-     */
-    private function dispatch(
-        HttpMethod $method,
-        string $path,
-        ?array $postParams = null,
-        array $headers = [],
-        bool $withBrowserSignals = true,
-    ): Response {
-        return $this->simulateRequest(new Request(
-            url: new Url(
-                protocol: 'https',
-                host: 'localhost',
-                port: self::PORT,
-                path: $path,
-            ),
-            method: $method,
-            headers: $headers,
-            postParams: $postParams,
-            contentType: $postParams !== null ? 'application/json' : null,
-            bodyPresent: $postParams !== null,
-            clientAddress: self::CLIENT_ADDRESS,
-        ), $withBrowserSignals);
-    }
-
-    /** @return array<string, mixed> */
-    private function assertionPayload(
-        string $challenge,
-        string $rawCredentialId,
-        string $algorithm,
-        int $signCount,
-    ): array {
-        $authData = WebAuthnTestUtils::assertionAuthenticatorData($signCount, 0x01);
-        $clientDataJson = WebAuthnTestUtils::clientDataJson('webauthn.get', $challenge);
-        $response = WebAuthnTestUtils::assertionResponse(
-            $challenge,
-            $algorithm,
-            $authData,
-            $clientDataJson,
-            $rawCredentialId,
-        );
-        return [
-            'id' => $response->credentialId,
-            'rawId' => $response->credentialId,
-            'type' => 'public-key',
-            'response' => [
-                'clientDataJSON' => $response->clientDataJson,
-                'authenticatorData' => $response->authenticatorData,
-                'signature' => $response->signature,
-            ],
-        ];
-    }
-
-    /** @return array<string, mixed> */
-    private function jsonBody(Response $response): array
-    {
-        $content = $response->getContent();
-        self::assertNotNull($content);
-        $body = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
-        self::assertIsArray($body);
-        return $body;
-    }
-
-    private function assertEmptyError(HttpStatus $status, Response $response, string $message = ''): void
-    {
-        self::assertSame($status, $response->getStatus(), $message);
-        self::assertNull($response->getContent(), $message);
-    }
-
-    /**
-     * @return list<array{id: int, actionType: int, context: string, time: string}>
-     */
-    private function auditEntries(int $userId, AuditActionType $actionType): array
-    {
-        return $this->auditLogQueryService->getRecentEntriesForUser($userId, 100)
-            |> array_filter(
-                ?,
-                static fn(array $entry): bool => $entry['actionType'] === $actionType->value,
-            )
-            |> array_values(...);
     }
 }

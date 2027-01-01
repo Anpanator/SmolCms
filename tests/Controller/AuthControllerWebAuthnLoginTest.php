@@ -14,7 +14,6 @@ use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
-use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Persistence\WebAuthnCredentialEntity;
 use SmolCms\Data\Request\Request;
@@ -22,7 +21,6 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Clock;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
-use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\DB\WebAuthnCredentialEntityService;
@@ -31,14 +29,11 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\TestServices\ControllableClock;
-use SmolCms\TestUtils\UserFixtureTrait;
-use SmolCms\TestUtils\WebAuthnCredentialFixtureTrait;
-use SmolCms\TestUtils\WebAuthnTestUtils;
+use SmolCms\TestUtils\WebAuthnTestTrait;
 
 class AuthControllerWebAuthnLoginTest extends FunctionalTestCase
 {
-    use UserFixtureTrait;
-    use WebAuthnCredentialFixtureTrait;
+    use WebAuthnTestTrait;
 
     private const string PASSWORD = 'secure-password-123';
     private const string CLIENT_ADDRESS = '203.0.113.60';
@@ -46,9 +41,6 @@ class AuthControllerWebAuthnLoginTest extends FunctionalTestCase
 
     #[Autowire]
     private SessionService $sessionService;
-
-    #[Autowire]
-    private AuditLogQueryService $auditLogQueryService;
 
     #[Autowire]
     private RateLimitService $rateLimitService;
@@ -260,11 +252,12 @@ class AuthControllerWebAuthnLoginTest extends FunctionalTestCase
         $previousUser = $this->createUser('previous-session');
         $keyedUser = $this->createUser('pending-logout');
         $keyedUserId = IdTestUtils::requireId($keyedUser->getId());
-        $this->createCredential(
+        $this->createWebAuthnCredentialForAlgorithm(
             $keyedUserId,
             'pending-logout-key',
             'ES256',
             signCount: 0,
+            name: 'ES256 Login Key',
         );
         $this->signIn($previousUser);
         $this->sessionService->setQuickTagsEnabled(true);
@@ -339,11 +332,12 @@ class AuthControllerWebAuthnLoginTest extends FunctionalTestCase
         $ownerId = IdTestUtils::requireId($owner->getId());
         $foreignUser = $this->createUser('failure-foreign');
         $foreignUserId = IdTestUtils::requireId($foreignUser->getId());
-        $foreignCredential = $this->createCredential(
+        $foreignCredential = $this->createWebAuthnCredentialForAlgorithm(
             $foreignUserId,
             'foreign-key',
             'ES256',
             signCount: 0,
+            name: 'ES256 Login Key',
         );
         $loginName = $owner->getLoginName();
 
@@ -811,10 +805,11 @@ class AuthControllerWebAuthnLoginTest extends FunctionalTestCase
 
     private function createUser(string $suffix): UserEntity
     {
-        return $this->createUserFixture(
-            'webauthn-login-' . $suffix . '-' . bin2hex(random_bytes(4)),
-            'WebAuthn Login ' . $suffix,
-            password: $this->hashTestPassword(self::PASSWORD),
+        return $this->createWebAuthnTestUser(
+            'webauthn-login',
+            'WebAuthn Login',
+            $suffix,
+            self::PASSWORD,
         );
     }
 
@@ -834,33 +829,14 @@ class AuthControllerWebAuthnLoginTest extends FunctionalTestCase
             $this->userService->updateTheme($userId, $theme);
             $user = $this->userService->findOneById($userId) ?? $user;
         }
-        $credential = $this->createCredential(
+        $credential = $this->createWebAuthnCredentialForAlgorithm(
             $userId,
             $rawCredentialId,
             $algorithm,
             $signCount,
+            $algorithm . ' Login Key',
         );
         return [$user, $credential];
-    }
-
-    private function createCredential(
-        int $userId,
-        string $rawCredentialId,
-        string $algorithm,
-        int $signCount,
-    ): WebAuthnCredentialEntity {
-        return $this->createWebAuthnCredentialFixture(
-            userId: $userId,
-            credentialId: Base64Url::encode($rawCredentialId),
-            publicKey: WebAuthnTestUtils::expectedSpkiBase64Url($algorithm),
-            algorithm: $algorithm === 'ES256'
-                ? WebAuthnCredentialEntity::ALGORITHM_ES256
-                : WebAuthnCredentialEntity::ALGORITHM_RS256,
-            signCount: $signCount,
-            name: $algorithm . ' Login Key',
-            transports: 'usb',
-            createdAt: new DateTime('2026-12-30 09:00:00'),
-        );
     }
 
     private function postLogin(
@@ -907,65 +883,12 @@ class AuthControllerWebAuthnLoginTest extends FunctionalTestCase
         );
     }
 
-    private function signIn(UserEntity $user): void
-    {
-        if (session_status() !== PHP_SESSION_ACTIVE) {
-            $this->sessionService->startSession();
-        }
-        $this->sessionService->setAuthenticatedUserData(new SessionUserData(
-            IdTestUtils::requireId($user->getId()),
-            $user->getDisplayName(),
-            $user->getAccessLevel(),
-        ));
-    }
-
     private function setUserState(UserEntity $user, string $state): void
     {
         $stored = $this->userService->findOneById(IdTestUtils::requireId($user->getId()));
         self::assertNotNull($stored);
         $stored->setState($state);
         $this->userService->update($stored);
-    }
-
-    /** @return array<string, mixed> */
-    private function assertionPayload(
-        string $challenge,
-        string $rawCredentialId,
-        string $algorithm,
-        int $signCount,
-        bool $flat = false,
-        ?string $signature = null,
-    ): array {
-        $authData = WebAuthnTestUtils::assertionAuthenticatorData($signCount, 0x01);
-        $clientDataJson = WebAuthnTestUtils::clientDataJson('webauthn.get', $challenge);
-        $response = WebAuthnTestUtils::assertionResponse(
-            $challenge,
-            $algorithm,
-            $authData,
-            $clientDataJson,
-            $rawCredentialId,
-            $signature,
-        );
-        if ($flat) {
-            return [
-                'id' => $response->credentialId,
-                'rawId' => $response->credentialId,
-                'type' => 'public-key',
-                'clientDataJSON' => $response->clientDataJson,
-                'authenticatorData' => $response->authenticatorData,
-                'signature' => $response->signature,
-            ];
-        }
-        return [
-            'id' => $response->credentialId,
-            'rawId' => $response->credentialId,
-            'type' => 'public-key',
-            'response' => [
-                'clientDataJSON' => $response->clientDataJson,
-                'authenticatorData' => $response->authenticatorData,
-                'signature' => $response->signature,
-            ],
-        ];
     }
 
     private function refreshChallenge(): string
@@ -1013,44 +936,5 @@ class AuthControllerWebAuthnLoginTest extends FunctionalTestCase
             $expectedFailureCount,
             $this->rateLimitService->getCounter('login:client:' . self::CLIENT_ADDRESS),
         );
-    }
-
-    /** @return array<string, mixed> */
-    private function jsonBody(Response $response): array
-    {
-        $content = $response->getContent();
-        self::assertIsString($content);
-        $body = json_decode($content, true, flags: JSON_THROW_ON_ERROR);
-        self::assertIsArray($body);
-        return $body;
-    }
-
-    private function assertEmptyError(HttpStatus $status, Response $response): void
-    {
-        self::assertSame($status, $response->getStatus());
-        self::assertNull($response->getContent());
-    }
-
-    /**
-     * @return list<array{id: int, actionType: int, context: string, time: string}>
-     */
-    private function auditEntries(?int $userId, AuditActionType $actionType): array
-    {
-        return $this->auditLogQueryService->getRecentEntriesForUser($userId, 100)
-            |> array_filter(
-                ?,
-                static fn(array $entry): bool => $entry['actionType'] === $actionType->value,
-            )
-            |> array_values(...);
-    }
-
-    private function resetSession(): void
-    {
-        if (session_status() === PHP_SESSION_ACTIVE) {
-            $_SESSION = [];
-            session_destroy();
-        }
-        session_id('');
-        $_SESSION = [];
     }
 }

@@ -12,7 +12,6 @@ use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
-use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Persistence\WebAuthnCredentialEntity;
 use SmolCms\Data\Request\Request;
@@ -20,7 +19,6 @@ use SmolCms\Exception\PersistenceException;
 use SmolCms\Service\Core\AllowedHosts;
 use SmolCms\Service\Core\Clock;
 use SmolCms\Service\Core\Session\SessionService;
-use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\AuditLogService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\DB\WebAuthnCredentialEntityService;
@@ -37,15 +35,13 @@ use SmolCms\TestUtils\AssertThrowsTrait;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
-use SmolCms\TestUtils\UserFixtureTrait;
-use SmolCms\TestUtils\WebAuthnCredentialFixtureTrait;
+use SmolCms\TestUtils\WebAuthnTestTrait;
 use SmolCms\TestUtils\WebAuthnTestUtils;
 
 class WebAuthnCeremonyServiceTest extends FunctionalTestCase
 {
     use AssertThrowsTrait;
-    use UserFixtureTrait;
-    use WebAuthnCredentialFixtureTrait;
+    use WebAuthnTestTrait;
 
     #[Autowire]
     private WebAuthnCeremonyService $ceremonyService;
@@ -55,9 +51,6 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
 
     #[Autowire]
     private WebAuthnCredentialEntityService $credentialEntityService;
-
-    #[Autowire]
-    private AuditLogQueryService $auditLogQueryService;
 
     #[Autowire]
     private AuditLogService $auditLogService;
@@ -82,12 +75,7 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
 
     protected function tearDown(): void
     {
-        if (session_status() === PHP_SESSION_ACTIVE) {
-            $_SESSION = [];
-            session_destroy();
-        }
-        session_id('');
-        $_SESSION = [];
+        $this->resetSession();
         parent::tearDown();
     }
 
@@ -292,7 +280,7 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
         self::assertSame('usb,internal', $stored->getTransports());
         self::assertNull($stored->getLastUsedAt());
 
-        $entries = $this->auditEntries($userId, AuditActionType::WEBAUTHN_CREDENTIAL_REGISTERED);
+        $entries = $this->auditEntries($userId, AuditActionType::WEBAUTHN_CREDENTIAL_REGISTERED, limit: 50);
         self::assertCount(1, $entries);
         self::assertSame(
             'credential_id=' . $credential['id'] . ';name=Home Key',
@@ -326,7 +314,7 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
             fn() => $this->ceremonyService->completeRegistration($url, $userId, 'Bad Key', $invalidResponse),
         );
         self::assertSame(0, $this->credentialEntityService->countByUserId($userId));
-        self::assertSame([], $this->auditEntries($userId, AuditActionType::WEBAUTHN_CREDENTIAL_REGISTERED));
+        self::assertSame([], $this->auditEntries($userId, AuditActionType::WEBAUTHN_CREDENTIAL_REGISTERED, limit: 50));
         $this->assertThrows(
             WebAuthnCeremonyException::class,
             fn() => $this->ceremonyService->completeRegistration(
@@ -460,7 +448,7 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
         );
         self::assertSame(1, $this->credentialEntityService->countByUserId($firstId));
         self::assertSame(0, $this->credentialEntityService->countByUserId($secondId));
-        self::assertSame([], $this->auditEntries($secondId, AuditActionType::WEBAUTHN_CREDENTIAL_REGISTERED));
+        self::assertSame([], $this->auditEntries($secondId, AuditActionType::WEBAUTHN_CREDENTIAL_REGISTERED, limit: 50));
     }
 
     public function testVerificationFailureDoesNotLeakClientMaterial(): void
@@ -532,7 +520,7 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
     {
         $user = $this->createUser('login-options');
         $userId = IdTestUtils::requireId($user->getId());
-        $credential = $this->createRealCredential(
+        $credential = $this->createWebAuthnCredentialForAlgorithm(
             $user,
             'login-option-credential',
             'ES256',
@@ -607,7 +595,7 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
     {
         $user = $this->createUser('login-assertion');
         $userId = IdTestUtils::requireId($user->getId());
-        $credential = $this->createRealCredential(
+        $credential = $this->createWebAuthnCredentialForAlgorithm(
             $user,
             'assertion-credential',
             'ES256',
@@ -652,7 +640,7 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
     {
         $user = $this->createUser('login-rs256');
         $userId = IdTestUtils::requireId($user->getId());
-        $credential = $this->createRealCredential(
+        $credential = $this->createWebAuthnCredentialForAlgorithm(
             $user,
             'rsa-login-credential',
             'RS256',
@@ -685,7 +673,7 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
     {
         $user = $this->createUser('zero-login-replay');
         $userId = IdTestUtils::requireId($user->getId());
-        $this->createRealCredential($user, 'zero-login-replay-key', 'ES256', 0, 'Zero Key', null);
+        $this->createWebAuthnCredentialForAlgorithm($user, 'zero-login-replay-key', 'ES256', 0, 'Zero Key', null);
         $url = $this->loginUrl();
         $options = $this->ceremonyService->beginLogin($url, $user, null);
         $response = $this->assertionResponse(
@@ -725,7 +713,7 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
     {
         $user = $this->createUser('zero-reauth-replay');
         $userId = IdTestUtils::requireId($user->getId());
-        $this->createRealCredential($user, 'zero-reauth-replay-key', 'ES256', 0, 'Zero Key', null);
+        $this->createWebAuthnCredentialForAlgorithm($user, 'zero-reauth-replay-key', 'ES256', 0, 'Zero Key', null);
         $this->signIn($user);
         $url = $this->loginUrl();
         $options = $this->ceremonyService->createReauthOptions($url, $user);
@@ -766,7 +754,7 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
     {
         $user = $this->createUser('zero-fresh-challenges');
         $userId = IdTestUtils::requireId($user->getId());
-        $this->createRealCredential($user, 'zero-fresh-key', 'ES256', 0, 'Zero Key', null);
+        $this->createWebAuthnCredentialForAlgorithm($user, 'zero-fresh-key', 'ES256', 0, 'Zero Key', null);
         $url = $this->loginUrl();
 
         foreach ([1, 2] as $attempt) {
@@ -785,7 +773,7 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
         $other = $this->createUser('assertion-other');
         $ownerId = IdTestUtils::requireId($owner->getId());
         $otherId = IdTestUtils::requireId($other->getId());
-        $ownerCredential = $this->createRealCredential(
+        $ownerCredential = $this->createWebAuthnCredentialForAlgorithm(
             $owner,
             'owner-credential',
             'ES256',
@@ -793,7 +781,7 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
             'Owner Key',
             null,
         );
-        $this->createRealCredential($other, 'other-credential', 'ES256', 1, 'Other Key', null);
+        $this->createWebAuthnCredentialForAlgorithm($other, 'other-credential', 'ES256', 1, 'Other Key', null);
         $url = $this->loginUrl();
 
         $options = $this->ceremonyService->beginLogin($url, $owner, null);
@@ -852,7 +840,7 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
     {
         $user = $this->createUser('login-transaction');
         $userId = IdTestUtils::requireId($user->getId());
-        $credential = $this->createRealCredential(
+        $credential = $this->createWebAuthnCredentialForAlgorithm(
             $user,
             'transaction-credential',
             'ES256',
@@ -894,7 +882,7 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
         self::assertNotNull($loggedInUser);
         self::assertNotNull($loggedInUser->getLastLoginDate());
         $lastLogin = $loggedInUser->getLastLoginDate()->format(DateTimeFormat::SQL);
-        self::assertCount(1, $this->auditEntries($userId, AuditActionType::LOGIN_SUCCEEDED));
+        self::assertCount(1, $this->auditEntries($userId, AuditActionType::LOGIN_SUCCEEDED, limit: 50));
 
         $options = $this->ceremonyService->beginLogin($url, $user, '203.0.113.11');
         $rolledBackResponse = $this->assertionResponse(
@@ -935,7 +923,7 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
             $lastLogin,
             $this->userService->findOneById($userId)?->getLastLoginDate()?->format(DateTimeFormat::SQL),
         );
-        self::assertCount(1, $this->auditEntries($userId, AuditActionType::LOGIN_SUCCEEDED));
+        self::assertCount(1, $this->auditEntries($userId, AuditActionType::LOGIN_SUCCEEDED, limit: 50));
     }
 
     public function testReauthOptionsRequireCredentialsAndAssertionUpdatesCounter(): void
@@ -948,7 +936,7 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
         self::assertNull($this->ceremonyService->createReauthOptions($url, $user));
         self::assertNull($this->sessionService->consumeWebAuthnReauthChallenge($userId));
 
-        $credential = $this->createRealCredential(
+        $credential = $this->createWebAuthnCredentialForAlgorithm(
             $user,
             'reauth-credential',
             'ES256',
@@ -1086,7 +1074,7 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
                 hash('sha256', $foreign->getCredentialId()),
             ),
         );
-        self::assertSame([], $this->auditEntries($ownerId, AuditActionType::WEBAUTHN_CREDENTIAL_REMOVED));
+        self::assertSame([], $this->auditEntries($ownerId, AuditActionType::WEBAUTHN_CREDENTIAL_REMOVED, limit: 50));
 
         self::assertTrue($this->ceremonyService->removeCredential($ownerId, $first->getCredentialId()));
         self::assertNull(
@@ -1094,14 +1082,14 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
                 hash('sha256', $first->getCredentialId()),
             ),
         );
-        $entries = $this->auditEntries($ownerId, AuditActionType::WEBAUTHN_CREDENTIAL_REMOVED);
+        $entries = $this->auditEntries($ownerId, AuditActionType::WEBAUTHN_CREDENTIAL_REMOVED, limit: 50);
         self::assertCount(1, $entries);
         self::assertSame(
             'credential_id=' . $first->getCredentialId() . ';name=First Key',
             $entries[0]['context'],
         );
         self::assertFalse($this->ceremonyService->removeCredential($ownerId, $first->getCredentialId()));
-        self::assertCount(1, $this->auditEntries($ownerId, AuditActionType::WEBAUTHN_CREDENTIAL_REMOVED));
+        self::assertCount(1, $this->auditEntries($ownerId, AuditActionType::WEBAUTHN_CREDENTIAL_REMOVED, limit: 50));
 
         $this->pdo->exec(
             "CREATE TRIGGER fail_remove_audit BEFORE INSERT ON audit_log "
@@ -1141,12 +1129,12 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
                 hash('sha256', $otherCredential->getCredentialId()),
             ),
         );
-        $entries = $this->auditEntries($actorId, AuditActionType::WEBAUTHN_CREDENTIAL_RESET);
+        $entries = $this->auditEntries($actorId, AuditActionType::WEBAUTHN_CREDENTIAL_RESET, limit: 50);
         self::assertCount(1, $entries);
         self::assertSame('target_user_id=' . $targetId . ';removed=2', $entries[0]['context']);
 
         self::assertSame(0, $this->ceremonyService->resetCredentialsForUser($actorId, $targetId));
-        $entries = $this->auditEntries($actorId, AuditActionType::WEBAUTHN_CREDENTIAL_RESET);
+        $entries = $this->auditEntries($actorId, AuditActionType::WEBAUTHN_CREDENTIAL_RESET, limit: 50);
         self::assertCount(2, $entries);
         self::assertSame('target_user_id=' . $targetId . ';removed=0', $entries[0]['context']);
 
@@ -1201,49 +1189,12 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
 
     private function createUser(string $suffix): UserEntity
     {
-        return $this->createUserFixture(
-            'webauthn-' . $suffix . '-' . bin2hex(random_bytes(4)),
-            'WebAuthn ' . $suffix,
-        );
-    }
-
-    private function signIn(UserEntity $user): void
-    {
-        if (session_status() !== PHP_SESSION_ACTIVE) {
-            $this->sessionService->startSession();
-        }
-        $this->sessionService->setAuthenticatedUserData(new SessionUserData(
-            IdTestUtils::requireId($user->getId()),
-            $user->getDisplayName(),
-            $user->getAccessLevel(),
-        ));
+        return $this->createWebAuthnTestUser('webauthn', 'WebAuthn', $suffix);
     }
 
     private function loginUrl(): Url
     {
         return new Url(protocol: 'https', host: 'localhost', port: 8443, path: '/');
-    }
-
-    private function createRealCredential(
-        UserEntity $user,
-        string $rawCredentialId,
-        string $algorithm,
-        int $signCount,
-        string $name,
-        ?string $transports,
-    ): WebAuthnCredentialEntity {
-        return $this->createWebAuthnCredentialFixture(
-            userId: IdTestUtils::requireId($user->getId()),
-            credentialId: Base64Url::encode($rawCredentialId),
-            publicKey: WebAuthnTestUtils::expectedSpkiBase64Url($algorithm),
-            algorithm: $algorithm === 'ES256'
-                ? WebAuthnCredentialEntity::ALGORITHM_ES256
-                : WebAuthnCredentialEntity::ALGORITHM_RS256,
-            signCount: $signCount,
-            name: $name,
-            transports: $transports,
-            createdAt: new DateTime('2026-12-30 09:00:00'),
-        );
     }
 
     private function assertionResponse(
@@ -1262,17 +1213,6 @@ class WebAuthnCeremonyServiceTest extends FunctionalTestCase
             $clientDataJson,
             $rawCredentialId,
         );
-    }
-
-    /** @return list<array<string, mixed>> */
-    private function auditEntries(int $userId, AuditActionType $actionType): array
-    {
-        return $this->auditLogQueryService->getRecentEntriesForUser($userId, 50)
-            |> array_filter(
-                ?,
-                static fn(array $entry): bool => $entry['actionType'] === $actionType->value,
-            )
-            |> array_values(...);
     }
 
     private function serviceWithAllowedHosts(AllowedHosts $allowedHosts): WebAuthnCeremonyService

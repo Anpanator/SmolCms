@@ -6,21 +6,17 @@ namespace SmolCms\Test\Controller;
 
 use DateTime;
 use SmolCms\Data\Business\Service;
-use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
-use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Persistence\WebAuthnCredentialEntity;
-use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Clock;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
-use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\DB\WebAuthnCredentialEntityService;
 use SmolCms\Service\WebAuthn\Base64Url;
@@ -30,14 +26,12 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\TestServices\ControllableClock;
-use SmolCms\TestUtils\UserFixtureTrait;
-use SmolCms\TestUtils\WebAuthnCredentialFixtureTrait;
+use SmolCms\TestUtils\WebAuthnTestTrait;
 use SmolCms\TestUtils\WebAuthnTestUtils;
 
 class ProfileWebAuthnControllerTest extends FunctionalTestCase
 {
-    use UserFixtureTrait;
-    use WebAuthnCredentialFixtureTrait;
+    use WebAuthnTestTrait;
 
     private const string PASSWORD = 'secure-password-123';
     private const int PORT = 8443;
@@ -45,9 +39,6 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private SessionService $sessionService;
-
-    #[Autowire]
-    private AuditLogQueryService $auditLogQueryService;
 
     #[Autowire]
     private ApiKeyService $apiKeyService;
@@ -117,7 +108,7 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
             $this->assertEmptyError(HttpStatus::UNAUTHORIZED, $apiKeyOnly);
         }
 
-        $this->signIn($user);
+        $this->signInFresh($user);
         $csrfToken = $this->sessionService->getCsrfToken();
         self::assertIsString($csrfToken);
         foreach ($routes as [$method, $path, $body]) {
@@ -206,7 +197,7 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
             name: 'Foreign Key',
         );
 
-        $this->signIn($owner);
+        $this->signInFresh($owner);
         $response = $this->dispatch(HttpMethod::GET, '/api/profile/webauthn');
         self::assertSame(HttpStatus::OK, $response->getStatus());
         $body = $this->jsonBody($response);
@@ -244,7 +235,7 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
         self::assertStringNotContainsString('algorithm', $content);
         self::assertStringNotContainsString($foreign->getCredentialId(), $content);
 
-        $this->signIn($other);
+        $this->signInFresh($other);
         $otherResponse = $this->dispatch(HttpMethod::GET, '/api/profile/webauthn');
         self::assertSame(HttpStatus::OK, $otherResponse->getStatus());
         self::assertSame(
@@ -253,7 +244,7 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
         );
 
         $emptyUser = $this->createUser('list-empty');
-        $this->signIn($emptyUser);
+        $this->signInFresh($emptyUser);
         $emptyResponse = $this->dispatch(HttpMethod::GET, '/api/profile/webauthn');
         self::assertSame(HttpStatus::OK, $emptyResponse->getStatus());
         self::assertSame(['credentials' => []], $this->jsonBody($emptyResponse));
@@ -276,7 +267,7 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
             userId: $otherId,
             credentialId: Base64Url::encode('options-foreign'),
         );
-        $this->signIn($user);
+        $this->signInFresh($user);
 
         $response = $this->dispatch(HttpMethod::POST, '/api/profile/webauthn/options', []);
         self::assertSame(HttpStatus::OK, $response->getStatus());
@@ -333,7 +324,7 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
         $user = $this->createUser('register');
         $userId = IdTestUtils::requireId($user->getId());
         $loginName = $user->getLoginName();
-        $this->signIn($user);
+        $this->signInFresh($user);
         $options = $this->jsonBody($this->dispatch(HttpMethod::POST, '/api/profile/webauthn/options', []));
         $rawCredentialId = 'profile-register-key';
         $payload = $this->registrationPayload(
@@ -417,7 +408,7 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
     {
         $user = $this->createUser('validation');
         $userId = IdTestUtils::requireId($user->getId());
-        $this->signIn($user);
+        $this->signInFresh($user);
         $options = $this->jsonBody($this->dispatch(HttpMethod::POST, '/api/profile/webauthn/options', []));
         $challenge = $options['challenge'];
         $validCredential = $this->registrationPayload($challenge, 'validation-key');
@@ -479,7 +470,7 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
     {
         $user = $this->createUser('invalid-ceremony');
         $userId = IdTestUtils::requireId($user->getId());
-        $this->signIn($user);
+        $this->signInFresh($user);
 
         $cases = [
             'wrong-challenge' => function (string $challenge): RegistrationResponse {
@@ -618,7 +609,7 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
         $firstUser = $this->createUser('duplicate-first');
         $secondUser = $this->createUser('duplicate-second');
         $firstName = $firstUser->getLoginName();
-        $this->signIn($firstUser);
+        $this->signInFresh($firstUser);
         $firstUserId = IdTestUtils::requireId($firstUser->getId());
         $firstOptions = $this->jsonBody($this->dispatch(
             HttpMethod::POST,
@@ -640,7 +631,7 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
         self::assertSame(HttpStatus::CREATED, $first->getStatus());
         self::assertNotNull($firstName);
 
-        $this->signIn($secondUser);
+        $this->signInFresh($secondUser);
         $secondUserId = IdTestUtils::requireId($secondUser->getId());
         $secondOptions = $this->jsonBody($this->dispatch(
             HttpMethod::POST,
@@ -673,7 +664,7 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
     {
         $user = $this->createUser('challenge');
         $userId = IdTestUtils::requireId($user->getId());
-        $this->signIn($user);
+        $this->signInFresh($user);
 
         $first = $this->jsonBody($this->dispatch(HttpMethod::POST, '/api/profile/webauthn/options', []));
         $second = $this->jsonBody($this->dispatch(HttpMethod::POST, '/api/profile/webauthn/options', []));
@@ -729,7 +720,7 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
             credentialId: Base64Url::encode('delete-foreign'),
             name: 'Foreign Key',
         );
-        $this->signIn($owner);
+        $this->signInFresh($owner);
 
         $this->assertEmptyError(
             HttpStatus::PRECONDITION_REQUIRED,
@@ -839,7 +830,7 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
         );
         $other = $this->createUser('keyed-register-other');
         $otherId = IdTestUtils::requireId($other->getId());
-        $this->signIn($user);
+        $this->signInFresh($user);
 
         $registrationOptions = $this->jsonBody($this->dispatch(HttpMethod::POST, '/api/profile/webauthn/options', []));
         $newRawCredentialId = 'profile-keyed-registration';
@@ -947,7 +938,7 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
         );
         $passwordOnlyActor = $this->createUser('delete-password-only-actor');
         $passwordOnlyActorId = IdTestUtils::requireId($passwordOnlyActor->getId());
-        $this->signIn($owner);
+        $this->signInFresh($owner);
 
         $passwordOnly = $this->dispatch(
             HttpMethod::POST,
@@ -990,7 +981,7 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
         self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($ownerId));
         self::assertCount(1, $this->auditEntries($ownerId, AuditActionType::WEBAUTHN_CREDENTIAL_REMOVED));
 
-        $this->signIn($passwordOnlyActor);
+        $this->signInFresh($passwordOnlyActor);
         $passwordOnlyOptions = $this->jsonBody($this->dispatch(HttpMethod::POST, '/api/reauth/options', []));
         self::assertSame(['secondFactorRequired' => false], $passwordOnlyOptions);
         $passwordOnlyReauth = $this->dispatch(
@@ -1025,7 +1016,7 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
             transports: 'usb',
             createdAt: new DateTime('2026-12-30 09:00:00'),
         );
-        $this->signIn($user);
+        $this->signInFresh($user);
         $sessionUser = $this->sessionService->getUserData();
         self::assertNotNull($sessionUser);
         $this->sessionService->setWebAuthnReauthConfirmation($userId);
@@ -1060,7 +1051,7 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
             credentialId: Base64Url::encode('cascade-key'),
             name: 'Cascade Key',
         );
-        $this->signIn($user);
+        $this->signInFresh($user);
 
         $before = $this->dispatch(HttpMethod::GET, '/api/profile/webauthn');
         self::assertSame(HttpStatus::OK, $before->getStatus());
@@ -1079,59 +1070,12 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
 
     private function createUser(string $suffix): UserEntity
     {
-        return $this->createUserFixture(
-            'profile-webauthn-' . $suffix . '-' . bin2hex(random_bytes(4)),
-            'Profile WebAuthn ' . $suffix,
-            password: $this->hashTestPassword(self::PASSWORD),
+        return $this->createWebAuthnTestUser(
+            'profile-webauthn',
+            'Profile WebAuthn',
+            $suffix,
+            self::PASSWORD,
         );
-    }
-
-    private function signIn(UserEntity $user): void
-    {
-        $this->resetSession();
-        $this->sessionService->startSessionForLogin();
-        $this->sessionService->setAuthenticatedUserData(new SessionUserData(
-            IdTestUtils::requireId($user->getId()),
-            $user->getDisplayName(),
-            $user->getAccessLevel(),
-        ));
-    }
-
-    private function resetSession(): void
-    {
-        if (session_status() === PHP_SESSION_ACTIVE) {
-            $_SESSION = [];
-            session_destroy();
-        }
-        session_id('');
-        $_SESSION = [];
-    }
-
-    /**
-     * @param array<string, mixed>|null $postParams
-     * @param array<string, string> $headers
-     */
-    private function dispatch(
-        HttpMethod $method,
-        string $path,
-        ?array $postParams = null,
-        array $headers = [],
-        bool $withBrowserSignals = true,
-    ): Response {
-        return $this->simulateRequest(new Request(
-            url: new Url(
-                protocol: 'https',
-                host: 'localhost',
-                port: self::PORT,
-                path: $path,
-            ),
-            method: $method,
-            headers: $headers,
-            postParams: $postParams,
-            contentType: $postParams !== null ? 'application/json' : null,
-            bodyPresent: $postParams !== null,
-            clientAddress: self::CLIENT_ADDRESS,
-        ), $withBrowserSignals);
     }
 
     private function deleteCredential(string $credentialId): Response
@@ -1140,100 +1084,5 @@ class ProfileWebAuthnControllerTest extends FunctionalTestCase
             HttpMethod::DELETE,
             '/api/profile/webauthn/' . $credentialId,
         );
-    }
-
-    /** @return array<string, mixed> */
-    private function assertionPayload(
-        string $challenge,
-        string $rawCredentialId,
-        string $algorithm,
-        int $signCount,
-    ): array {
-        $authData = WebAuthnTestUtils::assertionAuthenticatorData($signCount, 0x01);
-        $clientDataJson = WebAuthnTestUtils::clientDataJson('webauthn.get', $challenge);
-        $response = WebAuthnTestUtils::assertionResponse(
-            $challenge,
-            $algorithm,
-            $authData,
-            $clientDataJson,
-            $rawCredentialId,
-        );
-        return [
-            'id' => $response->credentialId,
-            'rawId' => $response->credentialId,
-            'type' => 'public-key',
-            'response' => [
-                'clientDataJSON' => $response->clientDataJson,
-                'authenticatorData' => $response->authenticatorData,
-                'signature' => $response->signature,
-            ],
-        ];
-    }
-
-    /**
-     * @param list<string>|null $transports
-     * @return array<string, mixed>
-     */
-    private function registrationPayload(
-        string $challenge,
-        string $rawCredentialId,
-        string $algorithm = 'ES256',
-        ?array $transports = ['usb'],
-        int $signCount = 0,
-    ): array {
-        return $this->credentialPayload(WebAuthnTestUtils::registrationResponse(
-            $challenge,
-            $algorithm,
-            $rawCredentialId,
-            $transports,
-            $signCount,
-        ));
-    }
-
-    /** @return array<string, mixed> */
-    private function credentialPayload(RegistrationResponse $response): array
-    {
-        $payload = [
-            'id' => $response->credentialId,
-            'rawId' => $response->credentialId,
-            'type' => 'public-key',
-            'response' => [
-                'clientDataJSON' => $response->clientDataJson,
-                'attestationObject' => $response->attestationObject,
-            ],
-        ];
-        if ($response->transports !== null) {
-            $payload['response']['transports'] = $response->transports;
-        }
-        return $payload;
-    }
-
-    /** @return array<string, mixed> */
-    private function jsonBody(Response $response): array
-    {
-        $content = $response->getContent();
-        self::assertNotNull($content);
-        $body = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
-        self::assertIsArray($body);
-        return $body;
-    }
-
-    private function assertEmptyError(HttpStatus $status, Response $response, string $message = ''): void
-    {
-        self::assertSame($status, $response->getStatus(), $message);
-        self::assertNull($response->getContent(), $message);
-    }
-
-    /**
-     * @return list<array{id: int, actionType: int, context: string, time: string}>
-     */
-    private function auditEntries(int $userId, AuditActionType $actionType): array
-    {
-        return $this->auditLogQueryService->getRecentEntriesForUser($userId, 100)
-            |> array_filter(
-                ?,
-                static fn(array $entry): bool => $entry['actionType'] === $actionType->value,
-            )
-            |> array_values(...);
     }
 }

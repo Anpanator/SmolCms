@@ -12,7 +12,6 @@ use SmolCms\Data\Constant\DateTimeFormat;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
-use SmolCms\Data\DTO\SessionUserData;
 use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Persistence\WebAuthnCredentialEntity;
 use SmolCms\Data\Request\Request;
@@ -20,7 +19,6 @@ use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Clock;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\ApiKeyService;
-use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\RateLimitService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\Service\DB\WebAuthnCredentialEntityService;
@@ -29,14 +27,11 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\TestServices\ControllableClock;
-use SmolCms\TestUtils\UserFixtureTrait;
-use SmolCms\TestUtils\WebAuthnCredentialFixtureTrait;
-use SmolCms\TestUtils\WebAuthnTestUtils;
+use SmolCms\TestUtils\WebAuthnTestTrait;
 
 class ReauthControllerTest extends FunctionalTestCase
 {
-    use UserFixtureTrait;
-    use WebAuthnCredentialFixtureTrait;
+    use WebAuthnTestTrait;
 
     private const string PASSWORD = 'secure-password-123';
     private const string CLIENT_ADDRESS = '203.0.113.50';
@@ -44,9 +39,6 @@ class ReauthControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private SessionService $sessionService;
-
-    #[Autowire]
-    private AuditLogQueryService $auditLogQueryService;
 
     #[Autowire]
     private RateLimitService $rateLimitService;
@@ -86,12 +78,7 @@ class ReauthControllerTest extends FunctionalTestCase
 
     protected function tearDown(): void
     {
-        if (session_status() === PHP_SESSION_ACTIVE) {
-            $_SESSION = [];
-            session_destroy();
-        }
-        session_id('');
-        $_SESSION = [];
+        $this->resetSession();
         parent::tearDown();
     }
 
@@ -100,7 +87,7 @@ class ReauthControllerTest extends FunctionalTestCase
         foreach (['/api/reauth/options', '/api/reauth'] as $path) {
             $this->sessionService->destroySession();
             $anonymous = $this->postReauth($path, ['password' => self::PASSWORD]);
-            $this->assertErrorStatus(HttpStatus::UNAUTHORIZED, $anonymous);
+            $this->assertEmptyError(HttpStatus::UNAUTHORIZED, $anonymous);
 
             $user = $this->createUser('session-only');
             $this->signIn($user);
@@ -112,12 +99,12 @@ class ReauthControllerTest extends FunctionalTestCase
                 ['password' => self::PASSWORD],
                 [HttpHeader::AUTHORIZATION->value => 'Bearer ' . $apiKey],
             );
-            $this->assertErrorStatus(HttpStatus::UNAUTHORIZED, $apiKeyOnly);
+            $this->assertEmptyError(HttpStatus::UNAUTHORIZED, $apiKeyOnly);
 
             $otherUser = $this->createUser('csrf');
             $this->signIn($otherUser);
             $withoutToken = $this->postReauth($path, ['password' => self::PASSWORD], withBrowserSignals: false);
-            $this->assertErrorStatus(HttpStatus::FORBIDDEN, $withoutToken);
+            $this->assertEmptyError(HttpStatus::FORBIDDEN, $withoutToken);
 
             $crossOrigin = $this->postReauth(
                 $path,
@@ -128,7 +115,7 @@ class ReauthControllerTest extends FunctionalTestCase
                 ],
                 withBrowserSignals: false,
             );
-            $this->assertErrorStatus(HttpStatus::FORBIDDEN, $crossOrigin);
+            $this->assertEmptyError(HttpStatus::FORBIDDEN, $crossOrigin);
 
             $token = $this->sessionService->getCsrfToken();
             self::assertIsString($token);
@@ -242,7 +229,7 @@ class ReauthControllerTest extends FunctionalTestCase
                 'password' => self::PASSWORD,
                 'credential' => $assertion,
             ]);
-            $this->assertErrorStatus(HttpStatus::FORBIDDEN, $replay);
+            $this->assertEmptyError(HttpStatus::FORBIDDEN, $replay);
             self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
             $afterReplay = $this->credentialEntityService->findOneByCredentialIdHash(hash('sha256', $credentialId));
             self::assertSame(1, $afterReplay?->getSignCount(), 'replayed assertion must not advance the counter');
@@ -268,7 +255,7 @@ class ReauthControllerTest extends FunctionalTestCase
             ['password' => 'wrong-password', 'credential' => $validAssertion],
             clientAddress: self::CLIENT_ADDRESS,
         );
-        $this->assertErrorStatus(HttpStatus::FORBIDDEN, $wrongPassword);
+        $this->assertEmptyError(HttpStatus::FORBIDDEN, $wrongPassword);
         self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
         self::assertNull($this->sessionService->consumeWebAuthnReauthChallenge($userId));
         $stored = $this->credentialEntityService->findOneByCredentialIdHash(hash('sha256', $credentialId));
@@ -283,7 +270,7 @@ class ReauthControllerTest extends FunctionalTestCase
             ['password' => self::PASSWORD],
             clientAddress: self::CLIENT_ADDRESS,
         );
-        $this->assertErrorStatus(HttpStatus::FORBIDDEN, $missingCredential);
+        $this->assertEmptyError(HttpStatus::FORBIDDEN, $missingCredential);
         self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
         self::assertNull($this->sessionService->consumeWebAuthnReauthChallenge($userId));
         $this->assertReauthFailureAudit($userId, 2);
@@ -297,14 +284,14 @@ class ReauthControllerTest extends FunctionalTestCase
             $rawCredentialId,
             'ES256',
             signCount: 1,
-            signature: Base64Url::encode('tampered-signature'),
+            signature: 'tampered-signature',
         );
         $wrongAssertion = $this->postReauth(
             '/api/reauth',
             ['password' => self::PASSWORD, 'credential' => $tampered],
             clientAddress: self::CLIENT_ADDRESS,
         );
-        $this->assertErrorStatus(HttpStatus::FORBIDDEN, $wrongAssertion);
+        $this->assertEmptyError(HttpStatus::FORBIDDEN, $wrongAssertion);
         self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
         self::assertNull($this->sessionService->consumeWebAuthnReauthChallenge($userId));
         $this->assertReauthFailureAudit($userId, 3);
@@ -318,7 +305,7 @@ class ReauthControllerTest extends FunctionalTestCase
             ['password' => self::PASSWORD, 'credential' => $foreignAssertion],
             clientAddress: self::CLIENT_ADDRESS,
         );
-        $this->assertErrorStatus(HttpStatus::FORBIDDEN, $foreignResponse);
+        $this->assertEmptyError(HttpStatus::FORBIDDEN, $foreignResponse);
         self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
         self::assertNull($this->sessionService->consumeWebAuthnReauthChallenge($userId));
         $this->assertReauthFailureAudit($userId, 4);
@@ -343,7 +330,7 @@ class ReauthControllerTest extends FunctionalTestCase
             clientAddress: self::CLIENT_ADDRESS,
         );
 
-        $this->assertErrorStatus(HttpStatus::FORBIDDEN, $response);
+        $this->assertEmptyError(HttpStatus::FORBIDDEN, $response);
         self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
         $this->assertReauthFailureAudit($userId, 1);
     }
@@ -367,7 +354,7 @@ class ReauthControllerTest extends FunctionalTestCase
             ['password' => self::PASSWORD, 'credential' => $staleAssertion],
             clientAddress: self::CLIENT_ADDRESS,
         );
-        $this->assertErrorStatus(HttpStatus::FORBIDDEN, $staleAttempt);
+        $this->assertEmptyError(HttpStatus::FORBIDDEN, $staleAttempt);
         self::assertNull(
             $this->sessionService->consumeWebAuthnReauthChallenge($userId),
             'a failed attempt must consume the current replacement challenge',
@@ -382,7 +369,7 @@ class ReauthControllerTest extends FunctionalTestCase
             ['password' => self::PASSWORD, 'credential' => $expiredAssertion],
             clientAddress: self::CLIENT_ADDRESS,
         );
-        $this->assertErrorStatus(HttpStatus::FORBIDDEN, $expiredAttempt);
+        $this->assertEmptyError(HttpStatus::FORBIDDEN, $expiredAttempt);
         self::assertFalse($this->sessionService->hasValidWebAuthnReauthConfirmation($userId));
         self::assertNull($this->sessionService->consumeWebAuthnReauthChallenge($userId));
         $stored = $this->credentialEntityService->findOneByCredentialIdHash(
@@ -403,7 +390,7 @@ class ReauthControllerTest extends FunctionalTestCase
                 ['password' => 'wrong-password'],
                 clientAddress: self::CLIENT_ADDRESS,
             );
-            $this->assertErrorStatus(HttpStatus::FORBIDDEN, $failed);
+            $this->assertEmptyError(HttpStatus::FORBIDDEN, $failed);
         }
 
         $blocked = $this->postReauth(
@@ -411,7 +398,7 @@ class ReauthControllerTest extends FunctionalTestCase
             ['password' => self::PASSWORD],
             clientAddress: self::CLIENT_ADDRESS,
         );
-        $this->assertErrorStatus(HttpStatus::TOO_MANY_REQUESTS, $blocked);
+        $this->assertEmptyError(HttpStatus::TOO_MANY_REQUESTS, $blocked);
         $retryAfter = $blocked->getHeaders()[HttpHeader::RETRY_AFTER->value] ?? null;
         self::assertIsString($retryAfter);
         self::assertGreaterThan(0, (int)$retryAfter);
@@ -487,7 +474,7 @@ class ReauthControllerTest extends FunctionalTestCase
 
         foreach ($invalidParams as $params) {
             $response = $this->postReauth('/api/reauth', $params, clientAddress: self::CLIENT_ADDRESS);
-            $this->assertErrorStatus(HttpStatus::BAD_REQUEST, $response);
+            $this->assertEmptyError(HttpStatus::BAD_REQUEST, $response);
         }
         self::assertSame(
             0,
@@ -518,11 +505,7 @@ class ReauthControllerTest extends FunctionalTestCase
 
     private function createUser(string $suffix, string $password = self::PASSWORD): UserEntity
     {
-        return $this->createUserFixture(
-            'reauth-' . $suffix . '-' . bin2hex(random_bytes(4)),
-            'Reauth ' . $suffix,
-            password: $this->hashTestPassword($password),
-        );
+        return $this->createWebAuthnTestUser('reauth', 'Reauth', $suffix, $password);
     }
 
     /**
@@ -534,32 +517,13 @@ class ReauthControllerTest extends FunctionalTestCase
         string $algorithm,
     ): array {
         $user = $this->createUser($suffix);
-        $userId = IdTestUtils::requireId($user->getId());
-        $credential = $this->createWebAuthnCredentialFixture(
-            userId: $userId,
-            credentialId: Base64Url::encode($rawCredentialId),
-            publicKey: WebAuthnTestUtils::expectedSpkiBase64Url($algorithm),
-            algorithm: $algorithm === 'ES256'
-                ? WebAuthnCredentialEntity::ALGORITHM_ES256
-                : WebAuthnCredentialEntity::ALGORITHM_RS256,
-            signCount: 0,
+        $credential = $this->createWebAuthnCredentialForAlgorithm(
+            $user,
+            $rawCredentialId,
+            $algorithm,
             name: $algorithm . ' Security Key',
-            transports: 'usb',
-            createdAt: new DateTime('2026-12-30 09:00:00'),
         );
         return [$user, $credential];
-    }
-
-    private function signIn(UserEntity $user): void
-    {
-        if (session_status() !== PHP_SESSION_ACTIVE) {
-            $this->sessionService->startSession();
-        }
-        $this->sessionService->setAuthenticatedUserData(new SessionUserData(
-            IdTestUtils::requireId($user->getId()),
-            $user->getDisplayName(),
-            $user->getAccessLevel(),
-        ));
     }
 
     /**
@@ -582,12 +546,6 @@ class ReauthControllerTest extends FunctionalTestCase
         ), $withBrowserSignals);
     }
 
-    private function assertErrorStatus(HttpStatus $status, Response $response): void
-    {
-        self::assertSame($status, $response->getStatus());
-        self::assertNull($response->getContent());
-    }
-
     private function challengeFromOptions(Response $response): string
     {
         self::assertSame(HttpStatus::OK, $response->getStatus());
@@ -595,35 +553,6 @@ class ReauthControllerTest extends FunctionalTestCase
         self::assertTrue($body['secondFactorRequired']);
         self::assertIsString($body['publicKey']['challenge']);
         return $body['publicKey']['challenge'];
-    }
-
-    /** @return array<string, mixed> */
-    private function assertionPayload(
-        string $challenge,
-        string $rawCredentialId,
-        string $algorithm,
-        int $signCount,
-        ?string $signature = null,
-    ): array {
-        $authData = WebAuthnTestUtils::assertionAuthenticatorData($signCount, 0x01);
-        $clientDataJson = WebAuthnTestUtils::clientDataJson('webauthn.get', $challenge);
-        $response = WebAuthnTestUtils::assertionResponse(
-            $challenge,
-            $algorithm,
-            $authData,
-            $clientDataJson,
-            $rawCredentialId,
-        );
-        return [
-            'id' => $response->credentialId,
-            'rawId' => $response->credentialId,
-            'type' => 'public-key',
-            'response' => [
-                'clientDataJSON' => $response->clientDataJson,
-                'authenticatorData' => $response->authenticatorData,
-                'signature' => $signature ?? $response->signature,
-            ],
-        ];
     }
 
     private function assertReauthFailureAudit(int $userId, int $expectedCount): void
@@ -639,18 +568,5 @@ class ReauthControllerTest extends FunctionalTestCase
         self::assertStringNotContainsString('wrong-password', $latest);
         self::assertStringNotContainsString('signature', $latest);
         self::assertStringNotContainsString('clientData', $latest);
-    }
-
-    /**
-     * @return list<array{id: int, actionType: int, context: string, time: string}>
-     */
-    private function auditEntries(int $userId, AuditActionType $actionType): array
-    {
-        return $this->auditLogQueryService->getRecentEntriesForUser($userId, 100)
-            |> array_filter(
-                ?,
-                static fn(array $entry): bool => $entry['actionType'] === $actionType->value,
-            )
-            |> array_values(...);
     }
 }

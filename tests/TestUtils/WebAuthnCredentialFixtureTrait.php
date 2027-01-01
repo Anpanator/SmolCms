@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace SmolCms\TestUtils;
 
 use DateTime;
+use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Persistence\WebAuthnCredentialEntity;
 use SmolCms\Service\DB\WebAuthnCredentialEntityService;
+use SmolCms\Service\WebAuthn\Base64Url;
 use SmolCms\TestUtils\Attributes\Autowire;
 
 /**
@@ -75,5 +77,35 @@ trait WebAuthnCredentialFixtureTrait
         );
         $this->fixtureWebAuthnCredentialService->saveAsNew($credential);
         return $credential;
+    }
+
+    /**
+     * Builds a credential fixture whose credential id, public key, and
+     * algorithm match a WebAuthn test algorithm name (ES256 or RS256).
+     */
+    protected function createWebAuthnCredentialForAlgorithm(
+        UserEntity|int $user,
+        string $rawCredentialId,
+        string $algorithm,
+        int $signCount = 0,
+        string $name = 'Security key',
+        ?string $transports = 'usb',
+        ?DateTime $createdAt = null,
+    ): WebAuthnCredentialEntity {
+        $userId = $user instanceof UserEntity
+            ? IdTestUtils::requireId($user->getId())
+            : $user;
+        return $this->createWebAuthnCredentialFixture(
+            userId: $userId,
+            credentialId: Base64Url::encode($rawCredentialId),
+            publicKey: WebAuthnTestUtils::expectedSpkiBase64Url($algorithm),
+            algorithm: $algorithm === 'ES256'
+                ? WebAuthnCredentialEntity::ALGORITHM_ES256
+                : WebAuthnCredentialEntity::ALGORITHM_RS256,
+            signCount: $signCount,
+            name: $name,
+            transports: $transports,
+            createdAt: $createdAt ?? new DateTime('2026-12-30 09:00:00'),
+        );
     }
 }

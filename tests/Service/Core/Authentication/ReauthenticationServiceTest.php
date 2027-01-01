@@ -20,11 +20,11 @@ use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\TestServices\ControllableClock;
-use SmolCms\TestUtils\UserFixtureTrait;
+use SmolCms\TestUtils\WebAuthnTestTrait;
 
 class ReauthenticationServiceTest extends FunctionalTestCase
 {
-    use UserFixtureTrait;
+    use WebAuthnTestTrait;
 
     #[Autowire]
     private ReauthenticationService $reauthenticationService;
@@ -62,12 +62,7 @@ class ReauthenticationServiceTest extends FunctionalTestCase
 
     protected function tearDown(): void
     {
-        if (session_status() === PHP_SESSION_ACTIVE) {
-            $_SESSION = [];
-            session_destroy();
-        }
-        session_id('');
-        $_SESSION = [];
+        $this->resetSession();
         parent::tearDown();
     }
 
@@ -223,23 +218,12 @@ class ReauthenticationServiceTest extends FunctionalTestCase
 
     private function createUser(string $suffix): UserEntity
     {
-        return $this->createUserFixture(
-            'reauth-service-' . $suffix . '-' . bin2hex(random_bytes(4)),
-            'Reauth Service ' . $suffix,
-            password: $this->hashTestPassword('secure-password-123'),
+        return $this->createWebAuthnTestUser(
+            'reauth-service',
+            'Reauth Service',
+            $suffix,
+            'secure-password-123',
         );
-    }
-
-    private function signIn(UserEntity $user): void
-    {
-        if (session_status() !== PHP_SESSION_ACTIVE) {
-            $this->sessionService->startSession();
-        }
-        $this->sessionService->setAuthenticatedUserData(new SessionUserData(
-            IdTestUtils::requireId($user->getId()),
-            $user->getDisplayName(),
-            $user->getAccessLevel(),
-        ));
     }
 
     private function confirmWithPassword(): void

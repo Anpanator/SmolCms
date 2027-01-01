@@ -13,8 +13,6 @@ use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\HttpHeader;
 use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\HttpStatus;
-use SmolCms\Data\DTO\SessionUserData;
-use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Data\Request\Request;
 use SmolCms\Data\Response\Response;
 use SmolCms\Service\Core\Clock;
@@ -31,15 +29,13 @@ use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\IdTestUtils;
 use SmolCms\TestUtils\LoginWithAccessLevel;
 use SmolCms\TestUtils\TestServices\ControllableClock;
-use SmolCms\TestUtils\UserFixtureTrait;
-use SmolCms\TestUtils\WebAuthnCredentialFixtureTrait;
+use SmolCms\TestUtils\WebAuthnTestTrait;
 use SmolCms\TestUtils\WebAuthnTestUtils;
 
 class UserManagementControllerTest extends FunctionalTestCase
 {
     use LoginWithAccessLevel;
-    use UserFixtureTrait;
-    use WebAuthnCredentialFixtureTrait;
+    use WebAuthnTestTrait;
 
     private const string PASSWORD = 'secure-password-123';
     private const string CLIENT_ADDRESS = '203.0.113.90';
@@ -95,12 +91,7 @@ class UserManagementControllerTest extends FunctionalTestCase
 
     protected function tearDown(): void
     {
-        if (session_status() === PHP_SESSION_ACTIVE) {
-            $_SESSION = [];
-            session_destroy();
-        }
-        session_id('');
-        $_SESSION = [];
+        $this->resetSession();
         parent::tearDown();
     }
 
@@ -630,7 +621,7 @@ class UserManagementControllerTest extends FunctionalTestCase
             password: $this->hashTestPassword(self::PASSWORD),
         );
         $actorId = IdTestUtils::requireId($actor->getId());
-        $this->signIn($actor);
+        $this->signInFresh($actor);
         self::assertFalse($this->credentialEntityService->hasByUserId($actorId));
 
         $options = $this->jsonBody($this->postApi('/api/reauth/options', []));
@@ -685,7 +676,7 @@ class UserManagementControllerTest extends FunctionalTestCase
             'Login Keyed Target',
             AccessLevel::NOVICE,
         );
-        $this->signIn($actor);
+        $this->signInFresh($actor);
         $originalLoginName = $target->getLoginName();
         $body = [
             'loginName' => 'users-login-keyed-new-' . $token,
@@ -788,7 +779,7 @@ class UserManagementControllerTest extends FunctionalTestCase
         );
         self::assertNotNull($this->credentialEntityService->findOneByCredentialIdHash($credentialHash));
 
-        $this->signIn($actor);
+        $this->signInFresh($actor);
         $this->assertEmptyError(
             HttpStatus::FORBIDDEN,
             $this->simulateReset($targetId, withBrowserSignals: false),
@@ -1054,7 +1045,7 @@ class UserManagementControllerTest extends FunctionalTestCase
             credentialId: Base64Url::encode('reset-assertion-target-' . $token),
             name: 'Assertion Target Key',
         );
-        $this->signIn($actor);
+        $this->signInFresh($actor);
 
         $passwordOnly = $this->postApi('/api/reauth', ['password' => self::PASSWORD]);
         self::assertSame(HttpStatus::FORBIDDEN, $passwordOnly->getStatus());
@@ -1101,7 +1092,7 @@ class UserManagementControllerTest extends FunctionalTestCase
             name: 'Session Target Key',
         );
 
-        $this->signIn($target);
+        $this->signInFresh($target);
         $targetSessionId = session_id();
         self::assertNotSame('', $targetSessionId);
         $generationBefore = $this->sessionEntityService->getLogoutGeneration($targetId);
@@ -1119,7 +1110,7 @@ class UserManagementControllerTest extends FunctionalTestCase
             AccessLevel::MOD,
         );
         $actorId = IdTestUtils::requireId($actor->getId());
-        $this->signIn($actor);
+        $this->signInFresh($actor);
         $this->sessionService->setWebAuthnReauthConfirmation($actorId);
         $this->assertEmptyError(HttpStatus::NO_CONTENT, $this->simulateReset($targetId));
         self::assertSame(0, $this->credentialEntityService->countByUserId($targetId));
@@ -1217,28 +1208,6 @@ class UserManagementControllerTest extends FunctionalTestCase
         ), $withBrowserSignals);
     }
 
-    private function signIn(UserEntity $user): void
-    {
-        $this->resetSession();
-        $this->sessionService->startSessionForLogin();
-        $this->sessionService->setAuthenticatedUserData(new SessionUserData(
-            IdTestUtils::requireId($user->getId()),
-            $user->getDisplayName(),
-            $user->getAccessLevel(),
-        ));
-    }
-
-    private function resetSession(): void
-    {
-        if (session_status() === PHP_SESSION_ACTIVE) {
-            $_SESSION = [];
-            session_destroy();
-        }
-        session_id('');
-        $this->requestInput->setCookies([]);
-        $_SESSION = [];
-    }
-
     private function closeSession(): void
     {
         if (session_status() === PHP_SESSION_ACTIVE) {
@@ -1247,65 +1216,5 @@ class UserManagementControllerTest extends FunctionalTestCase
         session_id('');
         $this->requestInput->setCookies([]);
         $_SESSION = [];
-    }
-
-    /** @return array<string, mixed> */
-    private function jsonBody(Response $response): array
-    {
-        $content = $response->getContent();
-        self::assertNotNull($content);
-        $body = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
-        self::assertIsArray($body);
-        return $body;
-    }
-
-    private function assertEmptyError(
-        HttpStatus $status,
-        Response $response,
-        string $message = '',
-    ): void {
-        self::assertSame($status, $response->getStatus(), $message);
-        self::assertNull($response->getContent(), $message);
-    }
-
-    /** @return array<string, mixed> */
-    private function assertionPayload(
-        string $challenge,
-        string $rawCredentialId,
-        string $algorithm = 'ES256',
-        int $signCount = 1,
-    ): array {
-        $authData = WebAuthnTestUtils::assertionAuthenticatorData($signCount, 0x01);
-        $clientDataJson = WebAuthnTestUtils::clientDataJson('webauthn.get', $challenge);
-        $response = WebAuthnTestUtils::assertionResponse(
-            $challenge,
-            $algorithm,
-            $authData,
-            $clientDataJson,
-            $rawCredentialId,
-        );
-        return [
-            'id' => $response->credentialId,
-            'rawId' => $response->credentialId,
-            'type' => 'public-key',
-            'response' => [
-                'clientDataJSON' => $response->clientDataJson,
-                'authenticatorData' => $response->authenticatorData,
-                'signature' => $response->signature,
-            ],
-        ];
-    }
-
-    /**
-     * @return list<array{id: int, actionType: int, context: string, time: string}>
-     */
-    private function auditEntries(int $userId, AuditActionType $actionType): array
-    {
-        return $this->auditLogService->getRecentEntriesForUser($userId, 100)
-            |> array_filter(
-                ?,
-                static fn(array $entry): bool => $entry['actionType'] === $actionType->value,
-            )
-            |> array_values(...);
     }
 }
