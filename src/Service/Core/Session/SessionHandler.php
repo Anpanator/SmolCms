@@ -129,75 +129,18 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface, Ses
             return true;
         }
 
-        $session = new SessionEntity(
-            id: $cached?->getId(),
-            sessionId: $id,
-            created: $created,
-            data: $data
-        );
-
-        $validationResult = $this->validator->validate($session);
-        if (!$validationResult->isValid()) {
-            throw new RuntimeException("Invalid Session: {$validationResult->getMessagesAsString()}");
-        }
+        $session = $this->createValidatedSession($cached, $id, $data, $created);
         if ($cached !== null) {
-            $rowId = $cached->getId();
-            if ($this->webAuthnWriteInProgress && $rowId === null) {
-                $persisted = $this->sessionEntityService->findOneBySessionId($id);
-                $rowId = $persisted?->getId();
-                if ($rowId === null) {
-                    $this->discardWrite($id);
-                    return true;
-                }
-                $cached->setId($rowId);
-            }
-            $updated = $this->webAuthnWriteInProgress
-                ? $this->sessionEntityService->updateBySessionIdAndData(
-                    $id,
-                    $data,
-                    $created,
-                    $cached->getData(),
-                    $rowId,
-                )
-                : $this->sessionEntityService->updateBySessionId($id, $data, $created);
-            if (!$updated) {
-                $this->discardWrite($id);
+            if (!$this->updateExistingSession($cached, $session, $id, $data, $created)) {
                 return true;
             }
-        } else {
-            // A missing cached row means this request created the identifier
-            // (login or rotation); resumed sessions always have a cached row.
-            // Authenticated inserts use one generation-conditioned statement,
-            // rather than a separate check followed by an autocommit INSERT.
-            $inserted = true;
-            if ($this->securityService?->isAuthenticated()) {
-                $userId = $this->securityService->getUserId();
-                $inserted = $userId !== null && $this->sessionEntityService->insertForGeneration(
-                    $id,
-                    $data,
-                    $created,
-                    $userId,
-                    $this->securityService->getLogoutGeneration(),
-                );
-            } else {
-                $this->sessionEntityService->insert($id, $data, $created);
-            }
-            if (!$inserted) {
-                $this->securityService?->invalidate();
-                $this->discardWrite($id);
-                return true;
-            }
+        } elseif (!$this->insertNewSession($id, $data, $created)) {
+            return true;
         }
-        if ($this->webAuthnWriteInProgress && $session->getId() === null) {
-            $persisted = $this->sessionEntityService->findOneBySessionId($id);
-            if ($persisted === null) {
-                $this->discardWrite($id);
-                return true;
-            }
-            $session->setId($persisted->getId());
+        if ($this->webAuthnWriteInProgress && $this->resolveWebAuthnRowId($session, $id) === null) {
+            return true;
         }
-        $this->cachedSessionId = $id;
-        $this->cachedSession = $session;
+        $this->rememberCachedSession($id, $session);
 
         return true;
     }
@@ -290,6 +233,113 @@ class SessionHandler implements SessionHandlerInterface, SessionIdInterface, Ses
         $this->cachedSession->setCreated($now);
 
         return true;
+    }
+
+    private function createValidatedSession(
+        ?SessionEntity $cached,
+        #[SensitiveParameter] string $id,
+        #[SensitiveParameter] string $data,
+        DateTime $created,
+    ): SessionEntity {
+        $session = new SessionEntity(
+            id: $cached?->getId(),
+            sessionId: $id,
+            created: $created,
+            data: $data
+        );
+
+        $validationResult = $this->validator->validate($session);
+        if (!$validationResult->isValid()) {
+            throw new RuntimeException("Invalid Session: {$validationResult->getMessagesAsString()}");
+        }
+
+        return $session;
+    }
+
+    private function updateExistingSession(
+        SessionEntity $cached,
+        SessionEntity $session,
+        #[SensitiveParameter] string $id,
+        #[SensitiveParameter] string $data,
+        DateTime $created,
+    ): bool {
+        if ($this->webAuthnWriteInProgress) {
+            $rowId = $this->resolveWebAuthnRowId($cached, $id);
+            if ($rowId === null) {
+                return false;
+            }
+            $session->setId($rowId);
+            $updated = $this->sessionEntityService->updateBySessionIdAndData(
+                $id,
+                $data,
+                $created,
+                $cached->getData(),
+                $rowId,
+            );
+        } else {
+            $updated = $this->sessionEntityService->updateBySessionId($id, $data, $created);
+        }
+        if (!$updated) {
+            $this->discardWrite($id);
+            return false;
+        }
+
+        return true;
+    }
+
+    private function insertNewSession(
+        #[SensitiveParameter] string $id,
+        #[SensitiveParameter] string $data,
+        DateTime $created,
+    ): bool {
+        // A missing cached row means this request created the identifier
+        // (login or rotation); resumed sessions always have a cached row.
+        // Authenticated inserts use one generation-conditioned statement,
+        // rather than a separate check followed by an autocommit INSERT.
+        $inserted = true;
+        if ($this->securityService?->isAuthenticated()) {
+            $userId = $this->securityService->getUserId();
+            $inserted = $userId !== null && $this->sessionEntityService->insertForGeneration(
+                $id,
+                $data,
+                $created,
+                $userId,
+                $this->securityService->getLogoutGeneration(),
+            );
+        } else {
+            $this->sessionEntityService->insert($id, $data, $created);
+        }
+        if (!$inserted) {
+            $this->securityService?->invalidate();
+            $this->discardWrite($id);
+            return false;
+        }
+
+        return true;
+    }
+
+    private function resolveWebAuthnRowId(
+        SessionEntity $session,
+        #[SensitiveParameter] string $sessionId,
+    ): ?int {
+        $rowId = $session->getId();
+        if ($rowId !== null) {
+            return $rowId;
+        }
+        $rowId = $this->sessionEntityService->findOneBySessionId($sessionId)?->getId();
+        if ($rowId === null) {
+            $this->discardWrite($sessionId);
+            return null;
+        }
+        $session->setId($rowId);
+
+        return $rowId;
+    }
+
+    private function rememberCachedSession(#[SensitiveParameter] string $id, SessionEntity $session): void
+    {
+        $this->cachedSessionId = $id;
+        $this->cachedSession = $session;
     }
 
     private function loadSession(#[SensitiveParameter] string $id): ?SessionEntity

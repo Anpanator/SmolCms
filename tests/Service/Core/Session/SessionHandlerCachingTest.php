@@ -337,10 +337,123 @@ class SessionHandlerCachingTest extends SimpleTestCase
         self::assertSame('', $this->sessionHandler->read('expired-gc-session'));
     }
 
-    private function createSession(string $sessionId, string $data, DateTime $created): SessionEntity
+    public function testWebAuthnWriteReloadsThePersistedRowIdForANewSession(): void
     {
+        $persisted = $this->createSession('webauthn-new-session', 'new-data', new DateTime(), 42);
+        $this->sessionEntityService
+            ->expects(self::once())
+            ->method('insert')
+            ->with(
+                'webauthn-new-session',
+                'new-data',
+                self::isInstanceOf(DateTime::class),
+            );
+        $this->sessionEntityService
+            ->expects(self::once())
+            ->method('findOneBySessionId')
+            ->with('webauthn-new-session')
+            ->willReturn($persisted);
+        $this->sessionEntityService
+            ->expects(self::once())
+            ->method('updateBySessionIdAndData')
+            ->with(
+                'webauthn-new-session',
+                'updated-data',
+                self::isInstanceOf(DateTime::class),
+                'new-data',
+                42,
+            )
+            ->willReturn(true);
+        $this->validator
+            ->expects(self::exactly(2))
+            ->method('validate')
+            ->willReturn(new ValidationResult(true));
+
+        self::assertTrue($this->sessionHandler->writeWebAuthnState('webauthn-new-session', 'new-data'));
+        self::assertTrue($this->sessionHandler->writeWebAuthnState('webauthn-new-session', 'updated-data'));
+    }
+
+    public function testWebAuthnWriteReloadsACachedRowIdBeforeCompareAndSwap(): void
+    {
+        $cached = $this->createSession(
+            'webauthn-cached-session',
+            'old-data',
+            new DateTime(),
+            null,
+        );
+        $persisted = $this->createSession(
+            'webauthn-cached-session',
+            'old-data',
+            new DateTime(),
+            77,
+        );
+        $this->sessionEntityService
+            ->expects(self::exactly(2))
+            ->method('findOneBySessionId')
+            ->with('webauthn-cached-session')
+            ->willReturnOnConsecutiveCalls($cached, $persisted);
+        $this->sessionEntityService
+            ->expects(self::once())
+            ->method('updateBySessionIdAndData')
+            ->with(
+                'webauthn-cached-session',
+                'new-data',
+                self::isInstanceOf(DateTime::class),
+                'old-data',
+                77,
+            )
+            ->willReturn(true);
+        $this->validator
+            ->expects(self::once())
+            ->method('validate')
+            ->willReturn(new ValidationResult(true));
+
+        self::assertTrue($this->sessionHandler->validateId('webauthn-cached-session'));
+        self::assertTrue($this->sessionHandler->writeWebAuthnState('webauthn-cached-session', 'new-data'));
+    }
+
+    public function testWebAuthnWriteDiscardsWhenThePersistedRowIsMissingAfterInsert(): void
+    {
+        $this->sessionEntityService
+            ->expects(self::once())
+            ->method('insert')
+            ->with(
+                'webauthn-missing-session',
+                'new-data',
+                self::isInstanceOf(DateTime::class),
+            );
+        $this->sessionEntityService
+            ->expects(self::once())
+            ->method('findOneBySessionId')
+            ->with('webauthn-missing-session')
+            ->willReturn(null);
+        $this->sessionEntityService
+            ->expects(self::never())
+            ->method('updateBySessionId')
+            ->seal();
+        $this->validator
+            ->expects(self::once())
+            ->method('validate')
+            ->willReturn(new ValidationResult(true));
+
+        self::assertTrue(
+            $this->sessionHandler->writeWebAuthnState('webauthn-missing-session', 'new-data'),
+            'A discarded WebAuthn write reports success so PHP does not warn at shutdown.',
+        );
+        self::assertTrue(
+            $this->sessionHandler->writeWebAuthnState('webauthn-missing-session', 'later-data'),
+            'A missing persisted row must keep later WebAuthn writes out of the insert path.',
+        );
+    }
+
+    private function createSession(
+        string $sessionId,
+        string $data,
+        DateTime $created,
+        ?int $id = 1,
+    ): SessionEntity {
         return new SessionEntity(
-            id: 1,
+            id: $id,
             sessionId: $sessionId,
             created: $created,
             data: $data,
