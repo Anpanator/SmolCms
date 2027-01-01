@@ -4,16 +4,18 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\Core;
 
 use PHPUnit\Framework\MockObject\MockObject;
-use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Service\Core\Authentication\AuthenticationService;
 use SmolCms\Service\Core\Authentication\PasswordService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Mock;
 use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class AuthenticationServiceTest extends SimpleTestCase
 {
+    use UserFixtureTrait;
+
     private AuthenticationService $service;
     #[Mock(PasswordService::class)]
     private PasswordService|MockObject $passwordService;
@@ -29,8 +31,7 @@ class AuthenticationServiceTest extends SimpleTestCase
     public function testAuthenticate_ReturnsTrueOnValidPassword(): void
     {
         $password = 'correct-password';
-
-        $user = $this->createStub(UserEntity::class);
+        $user = self::newUserEntity(id: 1, loginName: 'user-1', displayName: 'User');
 
         $this->passwordService
             ->expects($this->once())
@@ -47,8 +48,7 @@ class AuthenticationServiceTest extends SimpleTestCase
     public function testAuthenticate_ReturnsFalseOnInvalidPassword(): void
     {
         $password = 'wrong-password';
-
-        $user = $this->createStub(UserEntity::class);
+        $user = self::newUserEntity(id: 1, loginName: 'user-1', displayName: 'User');
 
         $this->passwordService
             ->expects($this->once())

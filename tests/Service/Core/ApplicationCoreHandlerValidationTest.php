@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\Core;
 
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
+use PHPUnit\Framework\MockObject\MockObject;
 use SmolCms\Config\CoreServiceConfiguration;
 use SmolCms\Config\RoutingConfiguration;
 use SmolCms\Data\Business\Route;
@@ -30,27 +32,37 @@ use SmolCms\Service\Core\Router;
 use SmolCms\Service\Core\ServiceBuilder;
 use SmolCms\Service\Factory\RequestFactory;
 use SmolCms\Service\Url\PathParamMappingService;
+use SmolCms\TestUtils\Attributes\Mock;
+use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\SimpleTestCase;
 use SmolCms\TestUtils\TestLogFiles;
 use SmolCms\TestUtils\TestServices\TestContextService;
 
 class ApplicationCoreHandlerValidationTest extends SimpleTestCase
 {
+    #[Mock(RoutingConfiguration::class)]
+    private RoutingConfiguration|MockObject $routingConfiguration;
+
+    #[Mock(ServiceBuilder::class)]
+    private ServiceBuilder|MockObject $serviceBuilder;
+
+    #[Mock(ExceptionResponseService::class)]
+    private ExceptionResponseService|MockObject $exceptionResponseService;
+
+    #[Stub(RequestFactory::class)]
+    private RequestFactory|MockObject $requestFactory;
+
     public function testInitRunsStartupActionsWithoutValidatingRoutesOrBuildingTheGraph(): void
     {
-        $routingConfiguration = $this->createMock(RoutingConfiguration::class);
-        $routingConfiguration->expects(self::never())->method('getRoutes');
-        $serviceBuilder = $this->createMock(ServiceBuilder::class);
-        $serviceBuilder->expects(self::never())->method('getService');
-        $exceptionResponseService = $this->createMock(ExceptionResponseService::class);
-        $exceptionResponseService->expects(self::never())->method('createResponseFromException');
+        $this->routingConfiguration->expects(self::never())->method('getRoutes');
+        $this->serviceBuilder->expects(self::never())->method('getService');
+        $this->exceptionResponseService->expects(self::never())->method('createResponseFromException');
         $context = $this->createContextService();
 
         $response = $this->createApplicationCore(
-            $routingConfiguration,
             $context,
-            $exceptionResponseService,
-            $serviceBuilder,
+            $this->exceptionResponseService,
+            $this->serviceBuilder,
         )->init();
 
         self::assertNull($response);
@@ -59,6 +71,7 @@ class ApplicationCoreHandlerValidationTest extends SimpleTestCase
         self::assertMatchesRegularExpression('/^[a-f0-9]{32}$/', $requestId);
     }
 
+    #[AllowMockObjectsWithoutExpectations]
     public function testRequestWithMissingControllerReturnsLoggedEmpty500WithRequestId(): void
     {
         $context = $this->createContextService();
@@ -66,8 +79,7 @@ class ApplicationCoreHandlerValidationTest extends SimpleTestCase
         $errorLogPath = TestLogFiles::createLogFilePath('missing-controller-error');
         $loggingService = new LoggingService($infoLogPath, $errorLogPath, $context);
         $missingController = 'SmolCms\\Test\\Service\\Core\\MissingApplicationCoreController';
-        $routingConfiguration = $this->createMock(RoutingConfiguration::class);
-        $routingConfiguration
+        $this->routingConfiguration
             ->expects(self::once())
             ->method('getRoutes')
             ->willReturn([
@@ -78,8 +90,7 @@ class ApplicationCoreHandlerValidationTest extends SimpleTestCase
                 ),
             ])
             ->seal();
-        $serviceBuilder = $this->createMock(ServiceBuilder::class);
-        $serviceBuilder
+        $this->serviceBuilder
             ->expects(self::once())
             ->method('getService')
             ->with($missingController)
@@ -87,10 +98,9 @@ class ApplicationCoreHandlerValidationTest extends SimpleTestCase
             ->seal();
 
         $response = $this->createApplicationCore(
-            $routingConfiguration,
             $context,
             new ExceptionResponseService($loggingService),
-            $serviceBuilder,
+            $this->serviceBuilder,
         )->simulateRequest($this->createRequest('/broken'));
 
         self::assertSame(HttpStatus::INTERNAL_SERVER_ERROR, $response->getStatus());
@@ -98,14 +108,14 @@ class ApplicationCoreHandlerValidationTest extends SimpleTestCase
         $this->assertLogged500($context, $infoLogPath, $errorLogPath, InvalidArgumentException::class, $missingController);
     }
 
+    #[AllowMockObjectsWithoutExpectations]
     public function testRequestWithUnresolvableControllerDependencyReturnsLoggedEmpty500WithRequestId(): void
     {
         $context = $this->createContextService();
         $infoLogPath = TestLogFiles::createLogFilePath('unresolvable-dependency-info');
         $errorLogPath = TestLogFiles::createLogFilePath('unresolvable-dependency-error');
         $loggingService = new LoggingService($infoLogPath, $errorLogPath, $context);
-        $routingConfiguration = $this->createMock(RoutingConfiguration::class);
-        $routingConfiguration
+        $this->routingConfiguration
             ->expects(self::once())
             ->method('getRoutes')
             ->willReturn([
@@ -119,7 +129,6 @@ class ApplicationCoreHandlerValidationTest extends SimpleTestCase
         $serviceBuilder = new ServiceBuilder(new CoreServiceConfiguration(), new ServiceRegistry());
 
         $response = $this->createApplicationCore(
-            $routingConfiguration,
             $context,
             new ExceptionResponseService($loggingService),
             $serviceBuilder,
@@ -136,6 +145,7 @@ class ApplicationCoreHandlerValidationTest extends SimpleTestCase
         );
     }
 
+    #[AllowMockObjectsWithoutExpectations]
     public function testRequestWithInvalidHandlerMetadataReturnsLoggedEmpty500WithRequestId(): void
     {
         $context = $this->createContextService();
@@ -143,8 +153,7 @@ class ApplicationCoreHandlerValidationTest extends SimpleTestCase
         $errorLogPath = TestLogFiles::createLogFilePath('invalid-handler-error');
         $loggingService = new LoggingService($infoLogPath, $errorLogPath, $context);
         $controllerClass = ApplicationCoreHandlerValidationTest_Controller::class;
-        $routingConfiguration = $this->createMock(RoutingConfiguration::class);
-        $routingConfiguration
+        $this->routingConfiguration
             ->expects(self::once())
             ->method('getRoutes')
             ->willReturn([
@@ -156,8 +165,7 @@ class ApplicationCoreHandlerValidationTest extends SimpleTestCase
                 ),
             ])
             ->seal();
-        $serviceBuilder = $this->createMock(ServiceBuilder::class);
-        $serviceBuilder
+        $this->serviceBuilder
             ->expects(self::once())
             ->method('getService')
             ->with($controllerClass)
@@ -169,10 +177,9 @@ class ApplicationCoreHandlerValidationTest extends SimpleTestCase
         );
 
         $response = $this->createApplicationCore(
-            $routingConfiguration,
             $context,
             new ExceptionResponseService($loggingService),
-            $serviceBuilder,
+            $this->serviceBuilder,
             $handlerMetadata,
             $preControllerActionFacade,
         )->simulateRequest($this->createRequest('/broken'));
@@ -219,7 +226,6 @@ class ApplicationCoreHandlerValidationTest extends SimpleTestCase
     }
 
     private function createApplicationCore(
-        RoutingConfiguration $routingConfiguration,
         ContextService $contextService,
         ExceptionResponseService $exceptionResponseService,
         ServiceBuilder $serviceBuilder,
@@ -230,8 +236,8 @@ class ApplicationCoreHandlerValidationTest extends SimpleTestCase
         return new ApplicationCore(
             $serviceBuilder,
             new ApplicationStartupHandler(),
-            new Router($routingConfiguration),
-            $this->createStub(RequestFactory::class),
+            new Router($this->routingConfiguration),
+            $this->requestFactory,
             new PathParamMappingService(),
             $preControllerActionFacade ?? new PreControllerActionFacade(),
             $exceptionResponseService,

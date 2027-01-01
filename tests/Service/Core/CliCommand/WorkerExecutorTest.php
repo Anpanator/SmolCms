@@ -30,7 +30,7 @@ class WorkerExecutorTest extends SimpleTestCase
     #[Mock(ImageProcessingService::class)]
     private ImageProcessingService|MockObject $imageProcessingService;
 
-    #[Stub(AuditLogCleanupScheduler::class)]
+    #[Mock(AuditLogCleanupScheduler::class)]
     private AuditLogCleanupScheduler|MockObject $auditLogCleanupScheduler;
 
     #[Stub(LoggingService::class)]
@@ -53,27 +53,27 @@ class WorkerExecutorTest extends SimpleTestCase
     }
 
 
-    private function createTestee(
-        ?FileSystemAccessService $fileSystemAccessService = null,
-        ?AuditLogCleanupScheduler $auditLogCleanupScheduler = null,
-    ): WorkerExecutor {
+    private function createTestee(?FileSystemAccessService $fileSystemAccessService = null): WorkerExecutor
+    {
         return new WorkerExecutor(
             $this->imageProcessingService,
             $this->lockFilePath,
             $this->loggingService,
             $fileSystemAccessService ?? $this->fileSystemAccessService,
-            $auditLogCleanupScheduler ?? $this->auditLogCleanupScheduler,
+            $this->auditLogCleanupScheduler,
         );
     }
 
     public function testHandles_returnsWorker(): void
     {
+        $this->auditLogCleanupScheduler->expects($this->never())->method('tick')->seal();
         $this->imageProcessingService->expects($this->never())->method('processBatch')->seal();
         self::assertSame(CliCommandFlag::WORKER, $this->createTestee()->handles());
     }
 
     public function testExecute_processesBatchesInOneRunAndSleepsOnlyWhenIdle(): void
     {
+        $this->auditLogCleanupScheduler->expects($this->exactly(3))->method('tick')->seal();
         $this->imageProcessingService
             ->expects($this->exactly(3))
             ->method('processBatch')
@@ -96,6 +96,7 @@ class WorkerExecutorTest extends SimpleTestCase
 
     public function testExecute_noSuccessfulBatchKeepsRetryingWithOneSecondSleep(): void
     {
+        $this->auditLogCleanupScheduler->expects($this->exactly(3))->method('tick')->seal();
         $this->imageProcessingService
             ->expects($this->exactly(3))
             ->method('processBatch')
@@ -117,6 +118,7 @@ class WorkerExecutorTest extends SimpleTestCase
 
     public function testExecute_processingFailureIsLoggedAndLoopContinues(): void
     {
+        $this->auditLogCleanupScheduler->expects($this->exactly(2))->method('tick')->seal();
         $this->imageProcessingService
             ->expects($this->exactly(2))
             ->method('processBatch')
@@ -149,6 +151,7 @@ class WorkerExecutorTest extends SimpleTestCase
         $lock = $this->fileSystemAccessService->acquireLock($this->lockFilePath);
         self::assertNotNull($lock);
         try {
+            $this->auditLogCleanupScheduler->expects($this->never())->method('tick')->seal();
             $this->imageProcessingService
                 ->expects($this->never())
                 ->method('processBatch')
@@ -170,6 +173,7 @@ class WorkerExecutorTest extends SimpleTestCase
         $lock = $this->fileSystemAccessService->acquireLock($this->lockFilePath);
         self::assertNotNull($lock);
 
+        $this->auditLogCleanupScheduler->expects($this->exactly(2))->method('tick')->seal();
         $this->imageProcessingService
             ->expects($this->exactly(2))
             ->method('processBatch')
@@ -203,6 +207,7 @@ class WorkerExecutorTest extends SimpleTestCase
         );
         $testee->setMaximumIterations(1);
 
+        $this->auditLogCleanupScheduler->expects($this->never())->method('tick')->seal();
         $this->imageProcessingService
             ->expects($this->never())
             ->method('processBatch')
@@ -214,6 +219,7 @@ class WorkerExecutorTest extends SimpleTestCase
 
     public function testExecute_nonNumericBatchSize_printsUsageWithoutProcessing(): void
     {
+        $this->auditLogCleanupScheduler->expects($this->never())->method('tick')->seal();
         $this->imageProcessingService
             ->expects($this->never())
             ->method('processBatch')
@@ -228,15 +234,15 @@ class WorkerExecutorTest extends SimpleTestCase
 
     public function testHelptext_mentionsFlagAndUsage(): void
     {
+        $this->auditLogCleanupScheduler->expects($this->never())->method('tick')->seal();
         $this->imageProcessingService->expects($this->never())->method('processBatch')->seal();
         self::assertStringContainsString('--worker', $this->createTestee()->helptext());
     }
 
     public function testExecute_runsCleanupBeforeEachImageBatchEvenWithABacklog(): void
     {
-        $auditLogCleanupScheduler = $this->createMock(AuditLogCleanupScheduler::class);
         $events = [];
-        $auditLogCleanupScheduler
+        $this->auditLogCleanupScheduler
             ->expects($this->exactly(2))
             ->method('tick')
             ->willReturnCallback(static function () use (&$events): void {
@@ -253,7 +259,7 @@ class WorkerExecutorTest extends SimpleTestCase
             })
             ->seal();
         $sleeps = [];
-        $testee = $this->createTestee(null, $auditLogCleanupScheduler);
+        $testee = $this->createTestee();
         $testee->setMaximumIterations(2);
         $testee->setSleeper(static function (int $seconds) use (&$sleeps): void {
             $sleeps[] = $seconds;
@@ -267,8 +273,7 @@ class WorkerExecutorTest extends SimpleTestCase
 
     public function testExecute_cleanupSchedulerFailureIsLoggedAndImageProcessingContinues(): void
     {
-        $auditLogCleanupScheduler = $this->createMock(AuditLogCleanupScheduler::class);
-        $auditLogCleanupScheduler
+        $this->auditLogCleanupScheduler
             ->expects($this->exactly(2))
             ->method('tick')
             ->willThrowException(new RuntimeException('cleanup failed'))
@@ -285,7 +290,7 @@ class WorkerExecutorTest extends SimpleTestCase
                 $logEntries[] = [$level, $message];
             });
 
-        $testee = $this->createTestee(null, $auditLogCleanupScheduler);
+        $testee = $this->createTestee();
         $testee->setMaximumIterations(2);
         $testee->setSleeper(static function (int $seconds): void {
         });

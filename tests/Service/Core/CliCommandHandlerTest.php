@@ -33,6 +33,9 @@ class CliCommandHandlerTest extends SimpleTestCase
     #[Stub(ContextService::class)]
     private ContextService|MockObject $contextService;
 
+    #[Stub(ContextService::class)]
+    private ContextService|MockObject $nonCliContextService;
+
     private CliCommandHandler $handler;
 
     protected function setUp(): void
@@ -311,13 +314,12 @@ class CliCommandHandlerTest extends SimpleTestCase
 
     public function testRunCommand_notCliMode_returnsFalse(): void
     {
-        $this->contextService = $this->createStub(ContextService::class);
-        $this->contextService
+        $this->nonCliContextService
             ->method('isCliMode')
             ->willReturn(false);
 
         $this->handler = new CliCommandHandler(
-            $this->contextService,
+            $this->nonCliContextService,
             $this->generateMigrationExecutor,
             $this->generateJsIntegrityExecutor,
             $this->generateOpenApiExecutor,

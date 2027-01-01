@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Service\Core\CliCommand;
 
+use PHPUnit\Framework\MockObject\MockObject;
 use SmolCms\Config\CoreServiceConfiguration;
 use SmolCms\Controller\HealthController;
 use SmolCms\Data\Business\Route;
@@ -15,18 +16,31 @@ use SmolCms\Service\Core\CliCommand\ValidateApplicationExecutor;
 use SmolCms\Service\Core\HandlerMetadata;
 use SmolCms\Service\Core\Router;
 use SmolCms\Service\Core\ServiceBuilder;
+use SmolCms\TestUtils\Attributes\Mock;
 use SmolCms\TestUtils\SimpleTestCase;
 
 class ValidateApplicationExecutorTest extends SimpleTestCase
 {
+    #[Mock(ServiceBuilder::class)]
+    private ServiceBuilder|MockObject $serviceBuilder;
+
+    #[Mock(CoreServiceConfiguration::class)]
+    private CoreServiceConfiguration|MockObject $serviceConfiguration;
+
+    #[Mock(Router::class)]
+    private Router|MockObject $router;
+
+    #[Mock(HandlerMetadata::class)]
+    private HandlerMetadata|MockObject $handlerMetadata;
+
     public function testHandlesTheValidateApplicationFlagAndDescribesIt(): void
     {
-        $executor = $this->createExecutor(
-            $this->createStub(ServiceBuilder::class),
-            $this->createStub(CoreServiceConfiguration::class),
-            $this->createStub(Router::class),
-            $this->createStub(HandlerMetadata::class),
-        );
+        $this->serviceBuilder->expects(self::never())->method('getService');
+        $this->serviceConfiguration->expects(self::never())->method('getServiceIdentifiers');
+        $this->router->expects(self::never())->method('getRoutes');
+        $this->router->expects(self::never())->method('getControllerIdentifiers');
+        $this->handlerMetadata->expects(self::never())->method('validateRoute');
+        $executor = $this->createExecutor();
 
         self::assertSame(CliCommandFlag::VALIDATE_APPLICATION, $executor->handles());
         self::assertStringContainsString('Validate every route handler', $executor->helptext());
@@ -34,66 +48,65 @@ class ValidateApplicationExecutorTest extends SimpleTestCase
 
     public function testExecuteRunsValidationAndReportsSuccess(): void
     {
-        $serviceBuilder = $this->createStub(ServiceBuilder::class);
-        $serviceConfiguration = $this->createMock(CoreServiceConfiguration::class);
-        $router = $this->createMock(Router::class);
-        $handlerMetadata = $this->createStub(HandlerMetadata::class);
-        $serviceConfiguration
+        $this->serviceBuilder->expects(self::never())->method('getService');
+        $this->serviceConfiguration
             ->expects(self::once())
             ->method('getServiceIdentifiers')
             ->willReturn([]);
-        $router
+        $this->router
             ->expects(self::once())
             ->method('getRoutes')
             ->willReturn([]);
-        $router
+        $this->router
             ->expects(self::once())
             ->method('getControllerIdentifiers')
             ->willReturn([]);
+        $this->handlerMetadata->expects(self::never())->method('validateRoute');
 
         $this->expectOutputString("Application validation passed.\n");
-        $this->createExecutor($serviceBuilder, $serviceConfiguration, $router, $handlerMetadata)->execute([]);
+        $this->createExecutor()->execute([]);
     }
 
     public function testExecutePropagatesValidationFailures(): void
     {
-        $serviceBuilder = $this->createMock(ServiceBuilder::class);
-        $serviceConfiguration = $this->createMock(CoreServiceConfiguration::class);
-        $router = $this->createMock(Router::class);
-        $handlerMetadata = $this->createMock(HandlerMetadata::class);
-        $router->expects(self::once())->method('getRoutes')->willReturn([
-            'BROKEN_ROUTE' => new Route(
-                path: '/broken',
-                method: HttpMethod::GET,
-                controller: HealthController::class,
-                handler: 'missingAction',
-            ),
-        ]);
-        $handlerMetadata
+        $this->serviceBuilder
+            ->expects(self::never())
+            ->method('getService');
+        $this->serviceConfiguration
+            ->expects(self::never())
+            ->method('getServiceIdentifiers');
+        $this->router
+            ->expects(self::once())
+            ->method('getRoutes')
+            ->willReturn([
+                'BROKEN_ROUTE' => new Route(
+                    path: '/broken',
+                    method: HttpMethod::GET,
+                    controller: HealthController::class,
+                    handler: 'missingAction',
+                ),
+            ]);
+        $this->router->expects(self::never())->method('getControllerIdentifiers');
+        $this->handlerMetadata
             ->expects(self::once())
             ->method('validateRoute')
             ->willThrowException(new InvalidStateException('broken handler'))
             ->seal();
-        $serviceConfiguration
-            ->expects(self::never())
-            ->method('getServiceIdentifiers');
-        $serviceBuilder
-            ->expects(self::never())
-            ->method('getService');
 
         $this->expectException(InvalidStateException::class);
         $this->expectExceptionMessage('broken handler');
-        $this->createExecutor($serviceBuilder, $serviceConfiguration, $router, $handlerMetadata)->execute([]);
+        $this->createExecutor()->execute([]);
     }
 
-    private function createExecutor(
-        ServiceBuilder $serviceBuilder,
-        CoreServiceConfiguration $serviceConfiguration,
-        Router $router,
-        HandlerMetadata $handlerMetadata,
-    ): ValidateApplicationExecutor {
+    private function createExecutor(): ValidateApplicationExecutor
+    {
         return new ValidateApplicationExecutor(
-            new ApplicationValidator($serviceBuilder, $serviceConfiguration, $router, $handlerMetadata)
+            new ApplicationValidator(
+                $this->serviceBuilder,
+                $this->serviceConfiguration,
+                $this->router,
+                $this->handlerMetadata,
+            )
         );
     }
 }

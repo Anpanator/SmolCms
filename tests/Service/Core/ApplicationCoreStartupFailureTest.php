@@ -40,6 +40,9 @@ class ApplicationCoreStartupFailureTest extends SimpleTestCase
     #[StubAttribute(RoutingConfiguration::class)]
     private RoutingConfiguration|MockObject $routingConfiguration;
 
+    #[StubAttribute(RequestFactory::class)]
+    private RequestFactory|MockObject $requestFactory;
+
     public function testHttpExceptionStartupFailureLogsOnceAndReturnsEmpty426Response(): void
     {
         $context = $this->createContextService(cliMode: false);
@@ -255,7 +258,7 @@ class ApplicationCoreStartupFailureTest extends SimpleTestCase
             $this->serviceBuilder,
             $startupHandler,
             new Router($this->routingConfiguration),
-            $this->createStub(RequestFactory::class),
+            $this->requestFactory,
             new PathParamMappingService(),
             new PreControllerActionFacade(),
             new ExceptionResponseService($loggingService),

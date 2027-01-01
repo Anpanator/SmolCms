@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SmolCms\Test\Architecture;
 
+use PHPUnit\Framework\MockObject\MockObject;
 use ReflectionMethod;
 use SmolCms\Config\RoutingConfiguration;
 use SmolCms\Controller\AuthController;
@@ -24,10 +25,14 @@ use SmolCms\Data\Constant\HttpMethod;
 use SmolCms\Data\Constant\RouteEnum;
 use SmolCms\Service\Core\HandlerMetadata;
 use SmolCms\Service\Core\HealthService;
+use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\SimpleTestCase;
 
 class RoutingConfigurationTest extends SimpleTestCase
 {
+    #[Stub(HealthService::class)]
+    private HealthService|MockObject $healthService;
+
     private RoutingConfiguration $routingConfiguration;
 
     protected function setUp(): void
@@ -542,7 +547,7 @@ class RoutingConfigurationTest extends SimpleTestCase
         $handler = $route->getHandlerOrDefault();
         self::assertSame('getAction', $handler);
 
-        $controller = new HealthController($this->createStub(HealthService::class));
+        $controller = new HealthController($this->healthService);
         $metadata = new HandlerMetadata();
         self::assertNull(
             $metadata->getAuthenticated($controller, $handler),

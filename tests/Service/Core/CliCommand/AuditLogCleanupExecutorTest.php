@@ -12,12 +12,13 @@ use SmolCms\Data\Constant\LogLevel;
 use SmolCms\Service\Audit\AuditLogCleanupService;
 use SmolCms\Service\Core\CliCommand\AuditLogCleanupExecutor;
 use SmolCms\Service\Core\LoggingService;
+use SmolCms\TestUtils\Attributes\Mock;
 use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\SimpleTestCase;
 
 class AuditLogCleanupExecutorTest extends SimpleTestCase
 {
-    #[Stub(AuditLogCleanupService::class)]
+    #[Mock(AuditLogCleanupService::class)]
     private AuditLogCleanupService|MockObject $cleanupService;
 
     #[Stub(LoggingService::class)]
@@ -33,11 +34,13 @@ class AuditLogCleanupExecutorTest extends SimpleTestCase
 
     public function testHandles_returnsCleanupAuditLog(): void
     {
+        $this->cleanupService->expects($this->never())->method('cleanup')->seal();
         self::assertSame(CliCommandFlag::CLEANUP_AUDIT_LOG, $this->executor->handles());
     }
 
     public function testHelptext_mentionsFlagUsageAndBatchSize(): void
     {
+        $this->cleanupService->expects($this->never())->method('cleanup')->seal();
         $helptext = $this->executor->helptext();
         self::assertStringContainsString('--cleanup-audit-log', $helptext);
         self::assertStringContainsString('[batch-size]', $helptext);
@@ -45,8 +48,7 @@ class AuditLogCleanupExecutorTest extends SimpleTestCase
 
     public function testExecute_withDefaultBatchSize_deletesLogsReportsCountAndLogsResult(): void
     {
-        $cleanupService = $this->createMock(AuditLogCleanupService::class);
-        $cleanupService
+        $this->cleanupService
             ->expects($this->once())
             ->method('cleanup')
             ->with(AuditLogCleanupService::DEFAULT_BATCH_SIZE)
@@ -62,12 +64,11 @@ class AuditLogCleanupExecutorTest extends SimpleTestCase
             ->willReturnCallback(static function (LogLevel $level, string $message) use (&$logEntries): void {
                 $logEntries[] = [$level, $message];
             });
-        $executor = new AuditLogCleanupExecutor($cleanupService, $this->loggingService);
 
         $this->expectOutputString(
             "Deleted 5 audit log entry(s) older than 2026-09-24 12:00:00 (retention: 3 month(s)).\n"
         );
-        $executor->execute([], false);
+        $this->executor->execute([], false);
 
         self::assertSame(
             [[
@@ -81,8 +82,7 @@ class AuditLogCleanupExecutorTest extends SimpleTestCase
 
     public function testExecute_withBatchSize_passesItToTheService(): void
     {
-        $cleanupService = $this->createMock(AuditLogCleanupService::class);
-        $cleanupService
+        $this->cleanupService
             ->expects($this->once())
             ->method('cleanup')
             ->with(25)
@@ -92,12 +92,11 @@ class AuditLogCleanupExecutorTest extends SimpleTestCase
                 'cutoff' => '2026-06-24 12:00:00',
             ])
             ->seal();
-        $executor = new AuditLogCleanupExecutor($cleanupService, $this->loggingService);
 
         $this->expectOutputString(
             "Deleted 0 audit log entry(s) older than 2026-06-24 12:00:00 (retention: 6 month(s)).\n"
         );
-        $executor->execute(['25'], true);
+        $this->executor->execute(['25'], true);
     }
 
     public static function invalidBatchSizeProvider(): array
@@ -113,6 +112,7 @@ class AuditLogCleanupExecutorTest extends SimpleTestCase
     #[DataProvider('invalidBatchSizeProvider')]
     public function testExecute_withInvalidBatchSize_printsUsageWithoutDeleting(string $batchSize): void
     {
+        $this->cleanupService->expects($this->never())->method('cleanup')->seal();
         $this->expectOutputString(
             "Usage: --cleanup-audit-log [batch-size]\n"
             . 'Batch size must be a positive integer; default is '
@@ -124,8 +124,7 @@ class AuditLogCleanupExecutorTest extends SimpleTestCase
     public function testExecute_failureIsLoggedAndRethrown(): void
     {
         $failure = new RuntimeException('cleanup failed');
-        $cleanupService = $this->createMock(AuditLogCleanupService::class);
-        $cleanupService
+        $this->cleanupService
             ->expects($this->once())
             ->method('cleanup')
             ->willThrowException($failure)
@@ -136,10 +135,9 @@ class AuditLogCleanupExecutorTest extends SimpleTestCase
             ->willReturnCallback(static function (LogLevel $level, string $message) use (&$logEntries): void {
                 $logEntries[] = [$level, $message];
             });
-        $executor = new AuditLogCleanupExecutor($cleanupService, $this->loggingService);
 
         try {
-            $executor->execute([], true);
+            $this->executor->execute([], true);
             self::fail('Expected the cleanup failure to be rethrown.');
         } catch (RuntimeException $thrown) {
             self::assertSame($failure, $thrown);

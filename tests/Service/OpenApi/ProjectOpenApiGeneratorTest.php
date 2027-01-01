@@ -6,6 +6,7 @@ namespace SmolCms\Test\Service\OpenApi;
 
 require_once __DIR__ . '/Fixture/OpenApiFixtureController.php';
 
+use PHPUnit\Framework\MockObject\MockObject;
 use SmolCms\Config\RoutingConfiguration;
 use SmolCms\Controller\Project\OpenApiFixtureController;
 use SmolCms\Data\Business\Route;
@@ -14,11 +15,15 @@ use SmolCms\Data\Constant\ProjectStateKind;
 use SmolCms\Service\OpenApi\ProjectOpenApiGenerator;
 use SmolCms\Service\Project\TaskCommentService;
 use SmolCms\Test\Service\OpenApi\Fixture\OpenApiFixtureRequest;
+use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\SimpleTestCase;
 
 class ProjectOpenApiGeneratorTest extends SimpleTestCase
 {
     private const string PROJECT_CONTROLLER_NAMESPACE = 'SmolCms\\Controller\\Project\\';
+
+    #[Stub(RoutingConfiguration::class)]
+    private RoutingConfiguration|MockObject $customRoutingConfiguration;
 
     private RoutingConfiguration $routingConfiguration;
     private ProjectOpenApiGenerator $generator;
@@ -534,8 +539,7 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
 
     public function testFixtureControllerProducesQueryParametersAndARequestBodySchema(): void
     {
-        $customRoutingConfiguration = $this->createStub(RoutingConfiguration::class);
-        $customRoutingConfiguration
+        $this->customRoutingConfiguration
             ->method('getRoutes')
             ->willReturn([
                 'FIXTURE' => new Route(
@@ -545,7 +549,7 @@ class ProjectOpenApiGeneratorTest extends SimpleTestCase
                     handler: 'createAction',
                 ),
             ]);
-        $generator = new ProjectOpenApiGenerator($customRoutingConfiguration);
+        $generator = new ProjectOpenApiGenerator($this->customRoutingConfiguration);
         $spec = $generator->generate();
         $operation = $spec['paths']['/api/projects/{projectId}/fixture']['post'];
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SmolCms\Test\Controller;
 
 use PDO;
+use PHPUnit\Framework\MockObject\MockObject;
 use SmolCms\Data\Business\Url;
 use SmolCms\Data\Constant\AccessLevel;
 use SmolCms\Data\Constant\AuditActionType;
@@ -29,6 +30,7 @@ use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\Service\Tag\TagService;
 use SmolCms\Service\Tag\UserTagUsageService;
 use SmolCms\TestUtils\Attributes\Autowire;
+use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\LoginWithAccessLevel;
@@ -47,6 +49,9 @@ class ImageTagControllerTest extends FunctionalTestCase
 
     #[Autowire]
     private TagAssociationService $tagAssociationService;
+
+    #[Stub(TagAssociationService::class)]
+    private TagAssociationService|MockObject $pausingTagAssociationService;
 
     #[Autowire]
     private AuditLogQueryService $auditLogService;
@@ -232,13 +237,9 @@ class ImageTagControllerTest extends FunctionalTestCase
             $this->tagAssociationService,
             new ImageTagMutationPolicy(),
         );
-        $pausingService = $this->getMockBuilder(TagAssociationService::class)
-            ->disableOriginalConstructor()
-            ->onlyMethods(['addTagsToImageWithChanges'])
-            ->getMock();
         $pauseRan = false;
         $transactionAtPause = null;
-        $pausingService->expects(self::once())
+        $this->pausingTagAssociationService
             ->method('addTagsToImageWithChanges')
             ->willReturnCallback(
                 function (int $imageId, array $tagNames, ?int $actorId) use (
@@ -255,7 +256,7 @@ class ImageTagControllerTest extends FunctionalTestCase
                 },
             );
         $controller = new ImageTagController(
-            $pausingService,
+            $this->pausingTagAssociationService,
             $policy,
             $identity,
         );
@@ -311,13 +312,9 @@ class ImageTagControllerTest extends FunctionalTestCase
             $this->tagAssociationService,
             new ImageTagMutationPolicy(),
         );
-        $pausingService = $this->getMockBuilder(TagAssociationService::class)
-            ->disableOriginalConstructor()
-            ->onlyMethods(['removeTagFromImage'])
-            ->getMock();
         $pauseRan = false;
         $transactionAtPause = null;
-        $pausingService->expects(self::once())
+        $this->pausingTagAssociationService
             ->method('removeTagFromImage')
             ->willReturnCallback(
                 function (int $imageId, string $tagName, ?int $actorId) use (
@@ -334,7 +331,7 @@ class ImageTagControllerTest extends FunctionalTestCase
                 },
             );
         $controller = new ImageTagController(
-            $pausingService,
+            $this->pausingTagAssociationService,
             $policy,
             $identity,
         );

@@ -4,14 +4,16 @@ declare(strict_types=1);
 namespace SmolCms\Test\Service\Core;
 
 use PHPUnit\Framework\MockObject\MockObject;
-use SmolCms\Data\Persistence\UserEntity;
 use SmolCms\Service\Core\Authentication\PasswordService;
 use SmolCms\Service\DB\UserService;
 use SmolCms\TestUtils\Attributes\Mock;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\UserFixtureTrait;
 
 class PasswordServiceTest extends SimpleTestCase
 {
+    use UserFixtureTrait;
+
     private PasswordService $service;
     #[Mock(UserService::class)]
     private UserService|MockObject $userService;
@@ -45,12 +47,7 @@ class PasswordServiceTest extends SimpleTestCase
 
         $password = 'correct-password';
         $hash = password_hash($password, PASSWORD_DEFAULT);
-
-        /** @var UserEntity|MockObject $user */
-        $user = $this->createStub(UserEntity::class);
-        $user
-            ->method('getPassword')
-            ->willReturn($hash);
+        $user = self::newUserEntity(id: 1, loginName: 'user-1', displayName: 'User', password: $hash);
 
         $result = $this->service->verifyAndRehashIfNeeded($password, $user);
 
@@ -65,13 +62,7 @@ class PasswordServiceTest extends SimpleTestCase
             ->seal();
 
         $hash = password_hash('correct-password', PASSWORD_DEFAULT);
-
-        /** @var UserEntity|MockObject $user */
-        $user = $this->createStub(UserEntity::class);
-        $user
-            ->method('getPassword')
-            ->willReturn($hash)
-            ->seal();
+        $user = self::newUserEntity(id: 1, loginName: 'user-1', displayName: 'User', password: $hash);
 
         $result = $this->service->verifyAndRehashIfNeeded('wrong-password', $user);
 
@@ -99,19 +90,7 @@ class PasswordServiceTest extends SimpleTestCase
     {
         $password = 'test-password';
         $weakHash = password_hash($password, PASSWORD_BCRYPT, ['cost' => 4]);
-
-        /** @var UserEntity|MockObject $user */
-        $user = $this->createMock(UserEntity::class);
-        $user
-            ->method('getPassword')
-            ->willReturn($weakHash);
-        $user
-            ->method('getId')
-            ->willReturn(1);
-        $user
-            ->expects($this->once())
-            ->method('setPassword')
-            ->seal();
+        $user = self::newUserEntity(id: 1, loginName: 'user-1', displayName: 'User', password: $weakHash);
 
         $this->userService
             ->expects($this->once())
@@ -126,5 +105,7 @@ class PasswordServiceTest extends SimpleTestCase
         $result = $this->service->verifyAndRehashIfNeeded($password, $user);
 
         $this->assertTrue($result);
+        $this->assertNotSame($weakHash, $user->getPassword());
+        $this->assertTrue(password_verify($password, $user->getPassword()));
     }
 }
