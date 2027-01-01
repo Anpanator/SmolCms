@@ -17,6 +17,7 @@ use SmolCms\Service\Validation\Validator;
 use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\FileSystemTestUtils;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\TestSchema;
 
 /**
  * Two real SQLite connections against one file: an in-memory database cannot be
@@ -44,11 +45,7 @@ class SessionHandlerConcurrencyTest extends SimpleTestCase
         self::$databaseFile = $databaseFile;
 
         $connection = new DatabaseConnection('sqlite:' . $databaseFile);
-        $schema = file_get_contents(ROOT_DIR . '/private/init/init_sqlite.sql');
-        if ($schema === false) {
-            self::fail('Could not read the SQLite schema.');
-        }
-        $connection->exec($schema);
+        $connection->exec(TestSchema::schemaSql());
         $connection = null;
     }
 

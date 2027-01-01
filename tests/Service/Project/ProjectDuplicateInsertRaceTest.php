@@ -9,7 +9,6 @@ use PDO;
 use SmolCms\Data\Constant\HttpStatus;
 use SmolCms\Data\Constant\ProjectFieldType;
 use SmolCms\Data\Constant\ProjectStateKind;
-use SmolCms\Data\Persistence\ProjectEntity;
 use SmolCms\Exception\PersistenceException;
 use SmolCms\Exception\ProjectTaskConflictException;
 use SmolCms\Service\DB\ProjectEntityService;
@@ -111,16 +110,14 @@ class ProjectDuplicateInsertRaceTest extends FunctionalTestCase
     public function testConcurrentDuplicateMandatoryStateKindInsertReturnsConflict(): void
     {
         $owner = $this->createUserFixture($this->uniqueLogin('state-kind-race-owner'), 'State Kind Owner');
-        $project = new ProjectEntity(
-            id: null,
+        // The mandatory-kind conflict must be reached at the insert, so the
+        // fixture project starts without the default WIP state.
+        $project = $this->createProjectFixture(
+            $owner->getId(),
+            'SKR',
             name: 'State kind race project',
-            slug: 'state-kind-race-' . bin2hex(random_bytes(4)),
-            taskShort: 'SKR',
-            ownerId: $owner->getId(),
-            nextTaskNumber: 1,
-            created: new DateTime(),
-        );
-        $this->projectEntityService->saveAsNew($project);
+            withDefaultStates: false,
+        )['project'];
         $projectId = $project->getId();
         $trigger = $this->createUniqueTrigger(
             'project_state',

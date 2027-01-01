@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SmolCms\TestUtils;
 
+use PHPUnit\Framework\Assert;
 use RuntimeException;
 use Throwable;
 
@@ -84,6 +85,20 @@ final class TestLogFiles
                 throw new RuntimeException("Could not reset the test log file: $logFilePath");
             }
         }
+    }
+
+    /**
+     * Splits log file contents into lines, requiring the trailing newline that
+     * LoggingService writes for every record.
+     *
+     * @return list<string>
+     */
+    public static function readLogLines(string $log): array
+    {
+        Assert::assertStringEndsWith(PHP_EOL, $log);
+        return $log
+            |> substr(?, 0, -strlen(PHP_EOL))
+            |> explode(PHP_EOL, ?);
     }
 
     /** Best-effort cleanup that runs when the test process exits. */

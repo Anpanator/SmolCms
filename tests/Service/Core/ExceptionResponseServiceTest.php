@@ -195,7 +195,7 @@ class ExceptionResponseServiceTest extends SimpleTestCase
             self::assertSame(HttpStatus::BAD_REQUEST, $response->getStatus());
             $infoLog = file_get_contents($infoLogPath);
             self::assertIsString($infoLog);
-            $lines = $this->readLogLines($infoLog);
+            $lines = TestLogFiles::readLogLines($infoLog);
             self::assertCount(1, $lines);
             self::assertStringContainsString('[INFO]', $lines[0]);
             self::assertStringContainsString('HTTP 400', $lines[0]);
@@ -221,7 +221,7 @@ class ExceptionResponseServiceTest extends SimpleTestCase
 
             $infoLog = file_get_contents($infoLogPath);
             self::assertIsString($infoLog);
-            $lines = $this->readLogLines($infoLog);
+            $lines = TestLogFiles::readLogLines($infoLog);
             self::assertCount(1, $lines);
             self::assertStringContainsString('\x00', $lines[0]);
             self::assertStringContainsString('\x1B', $lines[0]);
@@ -249,7 +249,7 @@ class ExceptionResponseServiceTest extends SimpleTestCase
             self::assertFileDoesNotExistOrIsEmpty($infoLogPath);
             $errorLog = file_get_contents($errorLogPath);
             self::assertIsString($errorLog);
-            $lines = $this->readLogLines($errorLog);
+            $lines = TestLogFiles::readLogLines($errorLog);
             self::assertGreaterThan(1, count($lines));
             self::assertStringContainsString('[ERROR]', $lines[0]);
             self::assertStringContainsString('HTTP 500', $lines[0]);
@@ -280,15 +280,6 @@ class ExceptionResponseServiceTest extends SimpleTestCase
             $infoLogPath,
             $errorLogPath,
         ];
-    }
-
-    /** @return list<string> */
-    private function readLogLines(string $log): array
-    {
-        self::assertStringEndsWith(PHP_EOL, $log);
-        return $log
-            |> substr(?, 0, -strlen(PHP_EOL))
-            |> explode(PHP_EOL, ?);
     }
 
     private function assertFileDoesNotExistOrIsEmpty(string $path): void

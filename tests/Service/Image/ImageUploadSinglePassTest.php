@@ -129,8 +129,8 @@ class ImageUploadSinglePassTest extends FunctionalTestCase
     public function testSuccessfulBatchProcessesEveryFileOnce(): void
     {
         $files = [
-            $this->uploadedFile('first.png', 'image.png'),
-            $this->uploadedFile('second.jpg', 'image.jpg'),
+            ImageTestUtils::createUploadedFile('first.png', 'image.png'),
+            ImageTestUtils::createUploadedFile('second.jpg', 'image.jpg'),
         ];
 
         $result = $this->imageUploadService->uploadBatch($files, $this->userId);
@@ -144,7 +144,7 @@ class ImageUploadSinglePassTest extends FunctionalTestCase
 
     public function testDuplicateAgainstStoredImageIsRejectedBeforeDecoding(): void
     {
-        $file = $this->uploadedFile('first.png', 'image.png');
+        $file = ImageTestUtils::createUploadedFile('first.png', 'image.png');
         self::assertTrue($this->imageUploadService->uploadBatch([$file], $this->userId)->isSuccess());
         $this->resetCounters();
 
@@ -159,11 +159,11 @@ class ImageUploadSinglePassTest extends FunctionalTestCase
 
     public function testBatchWithOneStoredDuplicateWritesNothingAndDecodesNothing(): void
     {
-        $storedFile = $this->uploadedFile('stored.png', 'image.png');
+        $storedFile = ImageTestUtils::createUploadedFile('stored.png', 'image.png');
         self::assertTrue($this->imageUploadService->uploadBatch([$storedFile], $this->userId)->isSuccess());
         $this->resetCounters();
 
-        $newFile = $this->uploadedFile('new.jpg', 'image.jpg');
+        $newFile = ImageTestUtils::createUploadedFile('new.jpg', 'image.jpg');
         $result = $this->imageUploadService->uploadBatch([$newFile, $storedFile], $this->userId);
 
         self::assertSame(ImageUploadFailure::DUPLICATE, $result->failure);
@@ -180,7 +180,7 @@ class ImageUploadSinglePassTest extends FunctionalTestCase
 
     public function testSameFileTwiceInOneBatchIsRejectedBeforeDecoding(): void
     {
-        $file = $this->uploadedFile('same.png', 'image.png');
+        $file = ImageTestUtils::createUploadedFile('same.png', 'image.png');
 
         $result = $this->imageUploadService->uploadBatch([$file, $file], $this->userId);
 
@@ -213,7 +213,7 @@ class ImageUploadSinglePassTest extends FunctionalTestCase
     public function testMixedBatchWithUnreadableFileWritesNothingAndDoesNotDecodeTheValidFile(): void
     {
         $files = [
-            $this->uploadedFile('valid.png', 'image.png'),
+            ImageTestUtils::createUploadedFile('valid.png', 'image.png'),
             new UploadedFile('missing.jpg', self::TEST_FILES . '/does-not-exist.jpg', 1024, UPLOAD_ERR_OK),
         ];
 
@@ -243,18 +243,6 @@ class ImageUploadSinglePassTest extends FunctionalTestCase
         $this->assertPipelineCounts(reads: 0, detections: 0, decodes: 1);
         self::assertSame(2, $this->countChecksumLookups());
         self::assertFileExists(IMAGE_STORAGE_DIR . '/' . $entity->getChecksum() . '.png');
-    }
-
-    private function uploadedFile(string $clientName, string $fixture): UploadedFile
-    {
-        $path = self::TEST_FILES . '/' . $fixture;
-
-        return new UploadedFile(
-            clientName: $clientName,
-            tempPath: $path,
-            size: (int)filesize($path),
-            errorCode: UPLOAD_ERR_OK,
-        );
     }
 
     private function resetCounters(): void

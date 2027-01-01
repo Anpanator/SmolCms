@@ -81,7 +81,7 @@ class LoggingServiceTest extends SimpleTestCase
             '/^\[\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2} [^\]]+\] \[INFO\] request_id=request-abc-123 second line$/m',
             $infoLog,
         );
-        self::assertCount(2, $this->readLogLines($infoLog));
+        self::assertCount(2, TestLogFiles::readLogLines($infoLog));
     }
 
     public function testLog_EscapesControlCharactersWithoutCreatingUnprefixedRecords(): void
@@ -103,7 +103,7 @@ class LoggingServiceTest extends SimpleTestCase
         self::assertStringNotContainsString("\x7F", $infoLog);
         self::assertStringNotContainsString("\xC2\x80", $infoLog);
 
-        $lines = $this->readLogLines($infoLog);
+        $lines = TestLogFiles::readLogLines($infoLog);
         self::assertCount(2, $lines);
         foreach ($lines as $line) {
             self::assertMatchesRegularExpression(
@@ -132,7 +132,7 @@ class LoggingServiceTest extends SimpleTestCase
         $infoLog = file_get_contents($this->infoLogFilePath);
         self::assertIsString($infoLog);
         self::assertStringContainsString('request_id=abc\x0Adef\x1B[31m', $infoLog);
-        self::assertCount(1, $this->readLogLines($infoLog));
+        self::assertCount(1, TestLogFiles::readLogLines($infoLog));
     }
 
     public function testLog_TruncatesOverlongLinesAndMessageLineCounts(): void
@@ -141,7 +141,7 @@ class LoggingServiceTest extends SimpleTestCase
         $longLineLog = file_get_contents($this->infoLogFilePath);
         self::assertIsString($longLineLog);
         self::assertStringContainsString('... [truncated]', $longLineLog);
-        self::assertCount(1, $this->readLogLines($longLineLog));
+        self::assertCount(1, TestLogFiles::readLogLines($longLineLog));
         self::assertLessThan(9000, $longLineLog |> trim(...) |> strlen(...));
 
         file_put_contents($this->infoLogFilePath, '');
@@ -152,7 +152,7 @@ class LoggingServiceTest extends SimpleTestCase
 
         $manyLinesLog = file_get_contents($this->infoLogFilePath);
         self::assertIsString($manyLinesLog);
-        $lines = $this->readLogLines($manyLinesLog);
+        $lines = TestLogFiles::readLogLines($manyLinesLog);
         self::assertCount(201, $lines);
         self::assertStringContainsString('Log message truncated after 200 of 250 lines.', $manyLinesLog);
         foreach ($lines as $line) {
@@ -210,12 +210,4 @@ class LoggingServiceTest extends SimpleTestCase
         self::assertStringEndsWith(PHP_EOL, $emitted['message']);
     }
 
-    /** @return list<string> */
-    private function readLogLines(string $log): array
-    {
-        self::assertStringEndsWith(PHP_EOL, $log);
-        return $log
-            |> substr(?, 0, -strlen(PHP_EOL))
-            |> explode(PHP_EOL, ?);
-    }
 }

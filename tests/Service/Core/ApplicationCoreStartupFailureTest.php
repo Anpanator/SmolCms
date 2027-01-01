@@ -65,7 +65,7 @@ class ApplicationCoreStartupFailureTest extends SimpleTestCase
 
         $infoLog = file_get_contents($infoLogPath);
         self::assertIsString($infoLog);
-        $lines = $this->readLogLines($infoLog);
+        $lines = TestLogFiles::readLogLines($infoLog);
         self::assertCount(1, $lines);
         self::assertStringContainsString('[INFO]', $lines[0]);
         self::assertStringContainsString("request_id=$requestId", $lines[0]);
@@ -190,7 +190,7 @@ class ApplicationCoreStartupFailureTest extends SimpleTestCase
         self::assertNull($response->getContent());
         $infoLog = file_get_contents($infoLogPath);
         self::assertIsString($infoLog);
-        self::assertCount(1, $this->readLogLines($infoLog));
+        self::assertCount(1, TestLogFiles::readLogLines($infoLog));
         self::assertStringContainsString('HTTP 426', $infoLog);
         self::assertStringNotContainsString('attacker-secret-value', $infoLog);
         self::assertFileDoesNotExistOrIsEmpty($errorLogPath);
@@ -266,15 +266,6 @@ class ApplicationCoreStartupFailureTest extends SimpleTestCase
             new CorsService($handlerMetadata, []),
             $contextService,
         );
-    }
-
-    /** @return list<string> */
-    private function readLogLines(string $log): array
-    {
-        self::assertStringEndsWith(PHP_EOL, $log);
-        return $log
-            |> substr(?, 0, -strlen(PHP_EOL))
-            |> explode(PHP_EOL, ?);
     }
 
     private function assertFileDoesNotExistOrIsEmpty(string $path): void

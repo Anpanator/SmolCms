@@ -274,16 +274,13 @@ class ImageReviewControllerTest extends FunctionalTestCase
             sampleFilename: $sampleFilename,
             downloadFilename: $downloadFilename,
         );
-        $originalPath = ImageTestUtils::imageFilePath(IMAGE_STORAGE_DIR, "$checksum.jpeg");
-        $thumbPath = ImageTestUtils::imageFilePath(IMAGE_THUMB_DIR, $thumbFilename);
-        $samplePath = ImageTestUtils::imageFilePath(IMAGE_SAMPLE_DIR, $sampleFilename);
-        $downloadPath = ImageTestUtils::imageFilePath(IMAGE_DOWNLOAD_DIR, $downloadFilename);
+        [
+            $originalPath,
+            $thumbPath,
+            $samplePath,
+            $downloadPath,
+        ] = ImageTestUtils::writeImageFiles($entity, 'dummy');
         foreach ([$originalPath, $thumbPath, $samplePath, $downloadPath] as $path) {
-            $pathDir = dirname($path);
-            if (!is_dir($pathDir)) {
-                mkdir($pathDir, 0777, true);
-            }
-            file_put_contents($path, 'dummy');
             $this->assertFileExists($path);
         }
 
@@ -378,19 +375,7 @@ class ImageReviewControllerTest extends FunctionalTestCase
             sampleFilename: $sampleFilename,
             downloadFilename: $downloadFilename,
         );
-        $paths = [
-            ImageTestUtils::imageFilePath(IMAGE_STORAGE_DIR, "$checksum.jpeg"),
-            ImageTestUtils::imageFilePath(IMAGE_THUMB_DIR, $thumbFilename),
-            ImageTestUtils::imageFilePath(IMAGE_SAMPLE_DIR, $sampleFilename),
-            ImageTestUtils::imageFilePath(IMAGE_DOWNLOAD_DIR, $downloadFilename),
-        ];
-        foreach ($paths as $path) {
-            $pathDir = dirname($path);
-            if (!is_dir($pathDir)) {
-                mkdir($pathDir, 0777, true);
-            }
-            file_put_contents($path, 'shared-content');
-        }
+        $paths = ImageTestUtils::writeImageFiles($rejectedEntity, 'shared-content');
 
         $response = $this->simulateReviewPostRequest('/api/review/reject', (string)$rejectedEntity->getId());
 
@@ -432,19 +417,7 @@ class ImageReviewControllerTest extends FunctionalTestCase
             downloadFilename: $downloadFilename,
             deletedAt: $queued ? new DateTime('2026-10-20 09:00:00') : null,
         );
-        $files = [
-            ImageTestUtils::imageFilePath(IMAGE_STORAGE_DIR, "$checksum.jpeg"),
-            ImageTestUtils::imageFilePath(IMAGE_THUMB_DIR, $thumbFilename),
-            ImageTestUtils::imageFilePath(IMAGE_SAMPLE_DIR, $sampleFilename),
-            ImageTestUtils::imageFilePath(IMAGE_DOWNLOAD_DIR, $downloadFilename),
-        ];
-        foreach ($files as $path) {
-            $pathDir = dirname($path);
-            if (!is_dir($pathDir)) {
-                mkdir($pathDir, 0777, true);
-            }
-            file_put_contents($path, 'dummy');
-        }
+        $files = ImageTestUtils::writeImageFiles($entity, 'dummy');
 
         $response = $this->simulateReviewPostRequest('/api/review/reject', (string)$entity->getId());
 
@@ -491,26 +464,17 @@ class ImageReviewControllerTest extends FunctionalTestCase
     public function testDeleteAction_AcceptedImage_MovesItToTheDeleteQueueWithoutDeletingFiles(): void
     {
         $this->loginUserWithAccessLevel('mod-user', 'Mod User', AccessLevel::MOD);
-        $checksum = ImageTestUtils::randomChecksum();
         $entity = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: 1,
             status: ImageStatus::ACCEPTED,
-            checksum: $checksum,
+            checksum: ImageTestUtils::randomChecksum(),
             thumbFilename: ImageTestUtils::randomChecksum() . '.avif',
             sampleFilename: ImageTestUtils::randomChecksum() . '.webp',
             downloadFilename: ImageTestUtils::randomChecksum() . '.jpeg',
         );
-        $originalPath = ImageTestUtils::imageFilePath(IMAGE_STORAGE_DIR, "$checksum.jpeg");
-        $thumbPath = ImageTestUtils::imageFilePath(IMAGE_THUMB_DIR, (string)$entity->getThumbFilename());
-        $samplePath = ImageTestUtils::imageFilePath(IMAGE_SAMPLE_DIR, (string)$entity->getSampleFilename());
-        $downloadPath = ImageTestUtils::imageFilePath(IMAGE_DOWNLOAD_DIR, (string)$entity->getDownloadFilename());
-        foreach ([$originalPath, $thumbPath, $samplePath, $downloadPath] as $path) {
-            $pathDir = dirname($path);
-            if (!is_dir($pathDir)) {
-                mkdir($pathDir, 0777, true);
-            }
-            file_put_contents($path, 'dummy');
+        $paths = ImageTestUtils::writeImageFiles($entity, 'dummy');
+        foreach ($paths as $path) {
             $this->assertFileExists($path);
         }
 
@@ -521,10 +485,9 @@ class ImageReviewControllerTest extends FunctionalTestCase
         $storedEntity = $this->imageEntityService->findOneById($entity->getId());
         $this->assertNotNull($storedEntity);
         $this->assertTrue($storedEntity->isDeleted());
-        $this->assertFileExists($originalPath);
-        $this->assertFileExists($thumbPath);
-        $this->assertFileExists($samplePath);
-        $this->assertFileExists($downloadPath);
+        foreach ($paths as $path) {
+            $this->assertFileExists($path);
+        }
     }
 
     public function testDeleteAction_AlreadyQueuedImage_IsIdempotent(): void

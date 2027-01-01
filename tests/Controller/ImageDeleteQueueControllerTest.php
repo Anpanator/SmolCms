@@ -307,27 +307,18 @@ class ImageDeleteQueueControllerTest extends FunctionalTestCase
     public function testDeleteAction_QueuedImage_DeletesRowAndAllFiles(): void
     {
         $this->loginUserWithAccessLevel('purge-mod-user', 'Purge Mod User', AccessLevel::MOD);
-        $checksum = ImageTestUtils::randomChecksum();
         $entity = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: 1,
             status: ImageStatus::ACCEPTED,
-            checksum: $checksum,
+            checksum: ImageTestUtils::randomChecksum(),
             thumbFilename: ImageTestUtils::randomChecksum() . '.avif',
             sampleFilename: ImageTestUtils::randomChecksum() . '.webp',
             downloadFilename: ImageTestUtils::randomChecksum() . '.jpeg',
             deletedAt: new DateTime('2026-10-20 09:00:00'),
         );
-        $originalPath = ImageTestUtils::imageFilePath(IMAGE_STORAGE_DIR, "$checksum.jpeg");
-        $thumbPath = ImageTestUtils::imageFilePath(IMAGE_THUMB_DIR, (string)$entity->getThumbFilename());
-        $samplePath = ImageTestUtils::imageFilePath(IMAGE_SAMPLE_DIR, (string)$entity->getSampleFilename());
-        $downloadPath = ImageTestUtils::imageFilePath(IMAGE_DOWNLOAD_DIR, (string)$entity->getDownloadFilename());
-        foreach ([$originalPath, $thumbPath, $samplePath, $downloadPath] as $path) {
-            $pathDir = dirname($path);
-            if (!is_dir($pathDir)) {
-                mkdir($pathDir, 0777, true);
-            }
-            file_put_contents($path, 'dummy');
+        $paths = ImageTestUtils::writeImageFiles($entity, 'dummy');
+        foreach ($paths as $path) {
             $this->assertFileExists($path);
         }
 
@@ -336,10 +327,9 @@ class ImageDeleteQueueControllerTest extends FunctionalTestCase
         $this->assertSame(HttpStatus::NO_CONTENT, $response->getStatus());
         $this->assertNull($response->getContent());
         $this->assertNull($this->imageEntityService->findOneById($entity->getId()));
-        $this->assertFileDoesNotExist($originalPath);
-        $this->assertFileDoesNotExist($thumbPath);
-        $this->assertFileDoesNotExist($samplePath);
-        $this->assertFileDoesNotExist($downloadPath);
+        foreach ($paths as $path) {
+            $this->assertFileDoesNotExist($path);
+        }
     }
 
     public function testDeleteAction_QueuedImage_WritesImageDeletedAuditLogEntry(): void

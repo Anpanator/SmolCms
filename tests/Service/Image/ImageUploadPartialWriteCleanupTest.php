@@ -8,7 +8,6 @@ use SmolCms\Data\Business\Service;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Image\ImageType;
-use SmolCms\Data\Upload\UploadedFile;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
@@ -126,8 +125,8 @@ class ImageUploadPartialWriteCleanupTest extends FunctionalTestCase
         $this->originalWriteFailureHook->throwOnCall = 2;
 
         $files = [
-            $this->uploadedFile('first.png', 'image.png'),
-            $this->uploadedFile('second.jpg', 'image.jpg'),
+            ImageTestUtils::createUploadedFile('first.png', 'image.png'),
+            ImageTestUtils::createUploadedFile('second.jpg', 'image.jpg'),
         ];
         $this->assertThrows(
             RuntimeException::class,
@@ -140,18 +139,6 @@ class ImageUploadPartialWriteCleanupTest extends FunctionalTestCase
         self::assertFileDoesNotExist(IMAGE_STORAGE_DIR . '/' . $pngChecksum . '.png');
         self::assertFileDoesNotExist(IMAGE_STORAGE_DIR . '/' . $jpegChecksum . '.jpeg');
         $this->assertNoUploadedStateLeftBehind();
-    }
-
-    private function uploadedFile(string $clientName, string $fixture): UploadedFile
-    {
-        $path = self::TEST_FILES . '/' . $fixture;
-
-        return new UploadedFile(
-            clientName: $clientName,
-            tempPath: $path,
-            size: (int)filesize($path),
-            errorCode: UPLOAD_ERR_OK,
-        );
     }
 
     private function assertNoUploadedStateLeftBehind(): void

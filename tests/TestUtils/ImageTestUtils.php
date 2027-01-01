@@ -7,6 +7,7 @@ use DateTime;
 use SmolCms\Data\Constant\ImageRating;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Persistence\ImageEntity;
+use SmolCms\Data\Upload\UploadedFile;
 use SmolCms\Service\DB\ImageEntityService;
 use SmolCms\Service\Image\ImagePathLayout;
 
@@ -106,6 +107,51 @@ final class ImageTestUtils
             mkdir(dirname($path), 0777, true);
         }
         file_put_contents($path, $content);
+    }
+
+    /**
+     * Writes every configured variant file of an image entity and returns the
+     * paths written, in original, thumbnail, sample, and download order.
+     *
+     * @return list<string>
+     */
+    public static function writeImageFiles(
+        ImageEntity $image,
+        string      $content = 'dummy-image-data',
+    ): array
+    {
+        $variants = [
+            IMAGE_STORAGE_DIR => $image->getChecksum() . '.' . $image->getOriginalExtension(),
+            IMAGE_THUMB_DIR => $image->getThumbFilename(),
+            IMAGE_SAMPLE_DIR => $image->getSampleFilename(),
+            IMAGE_DOWNLOAD_DIR => $image->getDownloadFilename(),
+        ];
+        $paths = [];
+        foreach ($variants as $baseDir => $fileName) {
+            if ($fileName === null) {
+                continue;
+            }
+            self::writeImageFile($baseDir, $fileName, $content);
+            $paths[] = self::imageFilePath($baseDir, $fileName);
+        }
+
+        return $paths;
+    }
+
+    /**
+     * Creates an UploadedFile fixture pointing at a file under the shared test
+     * fixture directory.
+     */
+    public static function createUploadedFile(string $clientName, string $fixtureFilename): UploadedFile
+    {
+        $path = ROOT_DIR . '/tests/TestUtils/TestFiles/' . $fixtureFilename;
+
+        return new UploadedFile(
+            clientName: $clientName,
+            tempPath: $path,
+            size: (int)filesize($path),
+            errorCode: UPLOAD_ERR_OK,
+        );
     }
 
     /**

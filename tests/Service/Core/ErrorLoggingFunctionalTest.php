@@ -36,7 +36,7 @@ class ErrorLoggingFunctionalTest extends FunctionalTestCase
 
         $infoLog = file_get_contents(self::$infoLogPath);
         self::assertIsString($infoLog);
-        $lines = $this->readLogLines($infoLog);
+        $lines = TestLogFiles::readLogLines($infoLog);
         self::assertCount(1, $lines);
         self::assertStringContainsString('[INFO]', $lines[0]);
         self::assertStringContainsString('HTTP 400', $lines[0]);
@@ -60,7 +60,7 @@ class ErrorLoggingFunctionalTest extends FunctionalTestCase
         self::assertSame('', file_get_contents(self::$infoLogPath));
         $errorLog = file_get_contents(self::$errorLogPath);
         self::assertIsString($errorLog);
-        $lines = $this->readLogLines($errorLog);
+        $lines = TestLogFiles::readLogLines($errorLog);
         self::assertCount(1, $lines);
         self::assertStringContainsString('[WARNING]', $lines[0]);
         self::assertStringContainsString('HTTP 404 GET /does-not-exist', $lines[0]);
@@ -78,7 +78,7 @@ class ErrorLoggingFunctionalTest extends FunctionalTestCase
         self::assertSame('', file_get_contents(self::$infoLogPath));
         $errorLog = file_get_contents(self::$errorLogPath);
         self::assertIsString($errorLog);
-        $lines = $this->readLogLines($errorLog);
+        $lines = TestLogFiles::readLogLines($errorLog);
         self::assertCount(1, $lines);
         self::assertStringContainsString('[WARNING]', $lines[0]);
         self::assertStringContainsString('HTTP 405 PUT /login', $lines[0]);
@@ -101,19 +101,11 @@ class ErrorLoggingFunctionalTest extends FunctionalTestCase
         self::assertSame('', file_get_contents(self::$errorLogPath));
         $infoLog = file_get_contents(self::$infoLogPath);
         self::assertIsString($infoLog);
-        $lines = $this->readLogLines($infoLog);
+        $lines = TestLogFiles::readLogLines($infoLog);
         self::assertCount(1, $lines);
         self::assertStringContainsString('[INFO]', $lines[0]);
         self::assertStringContainsString('HTTP 401 POST /login', $lines[0]);
         self::assertStringNotContainsString('Trace:', $lines[0]);
     }
 
-    /** @return list<string> */
-    private function readLogLines(string $log): array
-    {
-        self::assertStringEndsWith(PHP_EOL, $log);
-        return $log
-            |> substr(?, 0, -strlen(PHP_EOL))
-            |> explode(PHP_EOL, ?);
-    }
 }

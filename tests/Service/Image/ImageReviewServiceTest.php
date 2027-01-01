@@ -10,7 +10,6 @@ use PDOException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\ImageStatus;
-use SmolCms\Data\Persistence\ImageEntity;
 use SmolCms\Exception\PersistenceException;
 use SmolCms\Service\DB\AuditLogQueryService;
 use SmolCms\Service\DB\ImageEntityService;
@@ -192,7 +191,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
             checksum: ImageTestUtils::randomChecksum(),
             thumbFilename: ImageTestUtils::randomChecksum() . '.avif',
         );
-        $activeFiles = $this->writeImageFiles($active);
+        $activeFiles = ImageTestUtils::writeImageFiles($active);
         $queued = ImageTestUtils::createImageEntity(
             $this->imageEntityService,
             userId: 1,
@@ -259,7 +258,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
             downloadFilename: ImageTestUtils::randomChecksum() . '.jpeg',
             deletedAt: $queued ? new DateTime('2026-10-20 09:00:00') : null,
         );
-        $files = $this->writeImageFiles($image);
+        $files = ImageTestUtils::writeImageFiles($image);
 
         self::assertFalse($this->imageReviewService->reject($image->getId()));
 
@@ -283,7 +282,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
             sampleFilename: ImageTestUtils::randomChecksum() . '.webp',
             downloadFilename: ImageTestUtils::randomChecksum() . '.jpeg',
         );
-        $files = $this->writeImageFiles($image);
+        $files = ImageTestUtils::writeImageFiles($image);
 
         self::assertTrue($this->imageReviewService->reject($image->getId()));
         self::assertNull($this->imageEntityService->findOneById($image->getId()));
@@ -400,7 +399,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
             sampleFilename: ImageTestUtils::storedFileName('stored-variant'),
             downloadFilename: ImageTestUtils::storedFileName('stored-variant'),
         );
-        $files = $this->writeImageFiles($image);
+        $files = ImageTestUtils::writeImageFiles($image);
         $this->pdo->exec(
             "CREATE TRIGGER fail_image_delete BEFORE DELETE ON image
              BEGIN SELECT RAISE(ABORT, 'image delete failure'); END"
@@ -513,7 +512,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
             downloadFilename: ImageTestUtils::storedFileName('stored-variant'),
             deletedAt: new DateTime('2026-10-20 09:00:00'),
         );
-        $files = $this->writeImageFiles($image);
+        $files = ImageTestUtils::writeImageFiles($image);
         $this->failAuditWrites();
 
         try {
@@ -548,7 +547,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
             status: ImageStatus::PENDING_REVIEW,
             deletedAt: new DateTime('2026-10-21 09:00:00'),
         );
-        $files = [...$this->writeImageFiles($first), ...$this->writeImageFiles($second)];
+        $files = [...ImageTestUtils::writeImageFiles($first), ...ImageTestUtils::writeImageFiles($second)];
         $this->failAuditWrites();
 
         try {
@@ -633,7 +632,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
             userId: $actor->getId(),
             status: ImageStatus::PENDING_REVIEW,
         );
-        $files = $this->writeImageFiles($image);
+        $files = ImageTestUtils::writeImageFiles($image);
         $this->failAuditWrites();
 
         try {
@@ -667,7 +666,7 @@ class ImageReviewServiceTest extends FunctionalTestCase
             status: ImageStatus::PENDING_REVIEW,
             deletedAt: new DateTime('2026-10-21 09:00:00'),
         );
-        $files = [...$this->writeImageFiles($first), ...$this->writeImageFiles($second)];
+        $files = [...ImageTestUtils::writeImageFiles($first), ...ImageTestUtils::writeImageFiles($second)];
 
         self::assertEqualsCanonicalizing(
             [$first->getId(), $second->getId()],
@@ -684,26 +683,6 @@ class ImageReviewServiceTest extends FunctionalTestCase
         foreach ($files as $file) {
             self::assertFileDoesNotExist($file, 'A committed batch delete removes the unreferenced files.');
         }
-    }
-
-    /** @return list<string> */
-    private function writeImageFiles(ImageEntity $image): array
-    {
-        $files = [
-            IMAGE_STORAGE_DIR => $image->getChecksum() . '.jpeg',
-            IMAGE_THUMB_DIR => $image->getThumbFilename(),
-            IMAGE_SAMPLE_DIR => $image->getSampleFilename(),
-            IMAGE_DOWNLOAD_DIR => $image->getDownloadFilename(),
-        ];
-        $paths = [];
-        foreach ($files as $baseDir => $fileName) {
-            if ($fileName === null) {
-                continue;
-            }
-            ImageTestUtils::writeImageFile($baseDir, $fileName);
-            $paths[] = ImageTestUtils::imageFilePath($baseDir, $fileName);
-        }
-        return $paths;
     }
 
     /** @return list<array{id: int, actionType: int, context: string, time: string}> */

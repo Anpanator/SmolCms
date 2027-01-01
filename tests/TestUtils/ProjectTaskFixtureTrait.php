@@ -53,6 +53,7 @@ trait ProjectTaskFixtureTrait
         string $taskShort,
         int    $nextTaskNumber = 1,
         string $name = '',
+        bool   $withDefaultStates = true,
     ): array
     {
         $project = new ProjectEntity(
@@ -71,24 +72,26 @@ trait ProjectTaskFixtureTrait
         }
 
         $states = [];
-        $definitions = [
-            ['Refinement', ProjectStateKind::CUSTOM, 0],
-            ['TODO', ProjectStateKind::TODO, 1],
-            ['WIP', ProjectStateKind::WIP, 2],
-            ['QA', ProjectStateKind::CUSTOM, 3],
-            ['Done', ProjectStateKind::DONE, 4],
-            ['Rejected', ProjectStateKind::REJECTED, 5],
-        ];
-        foreach ($definitions as [$stateName, $kind, $position]) {
-            $state = new ProjectStateEntity(
-                id: null,
-                projectId: $projectId,
-                name: $stateName,
-                kind: $kind,
-                position: $position,
-            );
-            $this->fixtureProjectStateEntityService->saveAsNew($state);
-            $states[$stateName] = $state;
+        if ($withDefaultStates) {
+            $definitions = [
+                ['Refinement', ProjectStateKind::CUSTOM, 0],
+                ['TODO', ProjectStateKind::TODO, 1],
+                ['WIP', ProjectStateKind::WIP, 2],
+                ['QA', ProjectStateKind::CUSTOM, 3],
+                ['Done', ProjectStateKind::DONE, 4],
+                ['Rejected', ProjectStateKind::REJECTED, 5],
+            ];
+            foreach ($definitions as [$stateName, $kind, $position]) {
+                $state = new ProjectStateEntity(
+                    id: null,
+                    projectId: $projectId,
+                    name: $stateName,
+                    kind: $kind,
+                    position: $position,
+                );
+                $this->fixtureProjectStateEntityService->saveAsNew($state);
+                $states[$stateName] = $state;
+            }
         }
 
         return ['project' => $project, 'states' => $states];

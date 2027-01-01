@@ -23,6 +23,7 @@ use SmolCms\Service\Validation\Validator;
 use SmolCms\TestUtils\Attributes\Stub;
 use SmolCms\TestUtils\FileSystemTestUtils;
 use SmolCms\TestUtils\SimpleTestCase;
+use SmolCms\TestUtils\TestSchema;
 
 /** Two real connections prove that a post-logout rotation cannot insert N. */
 class SessionLogoutRotationConcurrencyTest extends SimpleTestCase
@@ -50,11 +51,7 @@ class SessionLogoutRotationConcurrencyTest extends SimpleTestCase
         $databaseFile = FileSystemTestUtils::createTemporaryDatabaseFile('smolcms-logout-rotation-');
         self::$databaseFile = $databaseFile;
         $connection = new DatabaseConnection('sqlite:' . $databaseFile);
-        $schema = file_get_contents(ROOT_DIR . '/private/init/init_sqlite.sql');
-        if ($schema === false) {
-            self::fail('Could not read the SQLite schema.');
-        }
-        $connection->exec($schema);
+        $connection->exec(TestSchema::schemaSql());
         $connection = null;
     }
 

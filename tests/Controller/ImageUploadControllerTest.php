@@ -36,14 +36,7 @@ use SmolCms\TestUtils\FunctionalTestCase;
 use SmolCms\TestUtils\ImageTestUtils;
 use SmolCms\TestUtils\LoginWithAccessLevel;
 use SmolCms\TestUtils\SessionCookieCaptureTrait;
-
-readonly class TestImageUploadValidator extends ImageUploadValidator
-{
-    public function getStatusForFiles(array $files): HttpStatus
-    {
-        return HttpStatus::OK;
-    }
-}
+use SmolCms\TestUtils\TestServices\UploadAllowingImageUploadValidator;
 
 class ImageUploadControllerTest extends FunctionalTestCase
 {
@@ -88,7 +81,7 @@ class ImageUploadControllerTest extends FunctionalTestCase
         self::registerTestServices(
             new Service(
                 identifier: ImageUploadValidator::class,
-                class: TestImageUploadValidator::class,
+                class: UploadAllowingImageUploadValidator::class,
             ),
             new Service(
                 identifier: CorsService::class,

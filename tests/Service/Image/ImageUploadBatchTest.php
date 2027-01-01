@@ -7,7 +7,6 @@ use SmolCms\Data\Business\Service;
 use SmolCms\Data\Constant\AuditActionType;
 use SmolCms\Data\Constant\ImageStatus;
 use SmolCms\Data\Upload\ImageUploadFailure;
-use SmolCms\Data\Upload\UploadedFile;
 use SmolCms\Exception\InvalidStateException;
 use SmolCms\Service\Core\Session\SessionService;
 use SmolCms\Service\DB\AuditLogQueryService;
@@ -72,8 +71,8 @@ class ImageUploadBatchTest extends FunctionalTestCase
     public function testUploadBatchStoresEveryFileAndWritesOneAuditEntryPerImage(): void
     {
         $files = [
-            $this->uploadedFile('first.png', 'image.png'),
-            $this->uploadedFile('second.jpg', 'image.jpg'),
+            ImageTestUtils::createUploadedFile('first.png', 'image.png'),
+            ImageTestUtils::createUploadedFile('second.jpg', 'image.jpg'),
         ];
 
         $result = $this->imageUploadService->uploadBatch($files, $this->userId);
@@ -103,7 +102,7 @@ class ImageUploadBatchTest extends FunctionalTestCase
     public function testUploadBatchWritesTheSameAuditEntryAsTheHttpPathWithoutAController(): void
     {
         $result = $this->imageUploadService->uploadBatch(
-            [$this->uploadedFile('single.png', 'image.png')],
+            [ImageTestUtils::createUploadedFile('single.png', 'image.png')],
             $this->userId,
         );
 
@@ -117,7 +116,7 @@ class ImageUploadBatchTest extends FunctionalTestCase
 
     public function testUploadBatchRejectsADuplicateBeforeStoringAnything(): void
     {
-        $file = $this->uploadedFile('first.png', 'image.png');
+        $file = ImageTestUtils::createUploadedFile('first.png', 'image.png');
         self::assertTrue($this->imageUploadService->uploadBatch([$file], $this->userId)->isSuccess());
 
         $duplicate = $this->imageUploadService->uploadBatch([$file], $this->userId);
@@ -129,7 +128,7 @@ class ImageUploadBatchTest extends FunctionalTestCase
 
     public function testUploadBatchRejectsTheSameFileTwiceInOneBatch(): void
     {
-        $file = $this->uploadedFile('same.png', 'image.png');
+        $file = ImageTestUtils::createUploadedFile('same.png', 'image.png');
 
         $result = $this->imageUploadService->uploadBatch([$file, $file], $this->userId);
 
@@ -142,7 +141,7 @@ class ImageUploadBatchTest extends FunctionalTestCase
 
     public function testUploadBatchRejectsAnUnknownImageType(): void
     {
-        $file = $this->uploadedFile('notes.txt', 'forbidden.txt');
+        $file = ImageTestUtils::createUploadedFile('notes.txt', 'forbidden.txt');
 
         $result = $this->imageUploadService->uploadBatch([$file], $this->userId);
 
@@ -157,20 +156,8 @@ class ImageUploadBatchTest extends FunctionalTestCase
         $this->expectExceptionMessageIsOrContains('Cannot upload an image without an authenticated user.');
 
         $this->imageUploadService->uploadBatch(
-            [$this->uploadedFile('single.png', 'image.png')],
+            [ImageTestUtils::createUploadedFile('single.png', 'image.png')],
             0,
-        );
-    }
-
-    private function uploadedFile(string $clientName, string $fixture): UploadedFile
-    {
-        $path = self::TEST_FILES . '/' . $fixture;
-
-        return new UploadedFile(
-            clientName: $clientName,
-            tempPath: $path,
-            size: (int)filesize($path),
-            errorCode: UPLOAD_ERR_OK,
         );
     }
 
