@@ -18,8 +18,8 @@ use Throwable;
  * live next to their content-addressed destination, so a retry never overwrites
  * them. Final content-addressed variants are deleted only after rechecking
  * inside the immediate write transaction that no image row references the
- * filename. The worker runs this at the start of every pass while holding its
- * processing lock.
+ * filename. The explicit cleanup CLI command runs this while holding the shared
+ * image processing lock; continuous worker passes do not scan variant stores.
  */
 readonly class ImageVariantCleanupService
 {
@@ -39,33 +39,42 @@ readonly class ImageVariantCleanupService
      * across the thumbnail, sample, and download stores. Referenced final
      * variants are skipped without consuming the batch so later orphans are
      * still reached. Scanning and deletion failures are logged and do not abort
-     * the rest of the cleanup or the worker pass.
+     * the rest of the cleanup.
+     *
+     * @return array{candidates: int, deleted: int}
      */
-    public function cleanupVariants(int $batchSize): void
+    public function cleanupVariants(int $batchSize): array
     {
         if ($batchSize < 1) {
-            return;
+            return ['candidates' => 0, 'deleted' => 0];
         }
 
-        $examinedCount = 0;
+        $candidates = 0;
+        $deleted = 0;
         foreach ([
             ['variant' => ImageFileVariant::THUMB, 'storage' => $this->thumbStorage],
             ['variant' => ImageFileVariant::SAMPLE, 'storage' => $this->sampleStorage],
             ['variant' => ImageFileVariant::DOWNLOAD, 'storage' => $this->downloadStorage],
         ] as $store) {
-            if ($examinedCount >= $batchSize) {
-                return;
+            if ($candidates >= $batchSize) {
+                break;
             }
-            $examinedCount += $this->cleanupStore(
+            $candidates += $this->cleanupStore(
                 $store['variant'],
                 $store['storage'],
-                $batchSize - $examinedCount,
+                $batchSize - $candidates,
+                $deleted,
             );
         }
+        return ['candidates' => $candidates, 'deleted' => $deleted];
     }
 
-    private function cleanupStore(ImageFileVariant $variant, ImageStorageService $storage, int $remaining): int
-    {
+    private function cleanupStore(
+        ImageFileVariant $variant,
+        ImageStorageService $storage,
+        int $remaining,
+        int &$deleted,
+    ): int {
         $basePath = $storage->getStoragePath();
         $shardNames = $this->listShardNames($basePath);
         if ($shardNames === null) {
@@ -91,6 +100,7 @@ readonly class ImageVariantCleanupService
                 $remaining - $examined,
                 $referencedFileNames,
                 $referenceScanFailed,
+                $deleted,
             );
         }
         return $examined;
@@ -133,6 +143,7 @@ readonly class ImageVariantCleanupService
         int $remaining,
         ?array &$referencedFileNames,
         bool &$referenceScanFailed,
+        int &$deleted,
     ): int {
         $fileNames = $this->listShardFiles($shardPath);
         if ($fileNames === null) {
@@ -151,6 +162,7 @@ readonly class ImageVariantCleanupService
                 $fileName,
                 $referencedFileNames,
                 $referenceScanFailed,
+                $deleted,
             );
         }
         return $examined;
@@ -182,10 +194,13 @@ readonly class ImageVariantCleanupService
         string $fileName,
         ?array &$referencedFileNames,
         bool &$referenceScanFailed,
+        int &$deleted,
     ): int {
         $path = $shardPath . '/' . $fileName;
         if (ImagePathLayout::isTemporaryFileName($fileName)) {
-            $this->deleteTemporaryVariant($path);
+            if ($this->deleteTemporaryVariant($path)) {
+                $deleted++;
+            }
             return 1;
         }
         if (!ImagePathLayout::isStoredFileName($fileName)) {
@@ -195,7 +210,7 @@ readonly class ImageVariantCleanupService
         if ($referenceScanFailed || isset($referencedFileNames[$fileName])) {
             return 0;
         }
-        $this->cleanupUnreferencedVariant($variant, $fileName, $path);
+        $deleted += $this->cleanupUnreferencedVariant($variant, $fileName, $path);
         return 1;
     }
 
@@ -227,22 +242,24 @@ readonly class ImageVariantCleanupService
         }
     }
 
-    private function deleteTemporaryVariant(string $path): void
+    private function deleteTemporaryVariant(string $path): bool
     {
-        if ($this->imageFileCleanupService->deleteFileIfExists($path)) {
-            $this->loggingService->log(
-                LogLevel::WARNING,
-                "Stale temporary image variant $path was left by an interrupted worker; deleting it."
-            );
+        if (!$this->imageFileCleanupService->deleteFileIfExists($path)) {
+            return false;
         }
+        $this->loggingService->log(
+            LogLevel::WARNING,
+            "Stale temporary image variant $path was left by an interrupted worker; deleting it."
+        );
+        return true;
     }
 
     private function cleanupUnreferencedVariant(
         ImageFileVariant $variant,
         string $fileName,
         string $path,
-    ): void {
-        $this->imageFileCleanupService->deleteUnreferencedFiles(
+    ): int {
+        return $this->imageFileCleanupService->deleteUnreferencedFiles(
             [ImageFileReference::variant($variant, $fileName, $path)],
             "Skipped variant cleanup of $path because an outer transaction is open.",
             "Could not clean image variant $path",

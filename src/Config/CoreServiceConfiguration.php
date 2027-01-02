@@ -22,6 +22,7 @@ use SmolCms\Service\Core\Action\ContentTypePreControllerAction;
 use SmolCms\Service\Audit\AuditLogCleanupScheduler;
 use SmolCms\Service\Core\CliCommand\AuditLogCleanupExecutor;
 use SmolCms\Service\Core\CliCommand\BackupDatabaseExecutor;
+use SmolCms\Service\Core\CliCommand\CleanupImageVariantsExecutor;
 use SmolCms\Service\Core\CliCommand\RestoreDatabaseExecutor;
 use SmolCms\Service\Core\CliCommand\WorkerExecutor;
 use SmolCms\Service\Core\Action\PreControllerActionFacade;
@@ -319,6 +320,7 @@ class CoreServiceConfiguration
                     RestoreDatabaseExecutor::class,
                     ProjectCleanupExecutor::class,
                     ProcessImagesExecutor::class,
+                    CleanupImageVariantsExecutor::class,
                     AuditLogCleanupExecutor::class,
                     WorkerExecutor::class,
                     ValidateApplicationExecutor::class,
@@ -463,6 +465,15 @@ class CoreServiceConfiguration
                 identifier: ProcessImagesExecutor::class,
                 parameters: [
                     ImageProcessingService::class,
+                    IMAGE_PROCESSING_LOCK_FILE,
+                    LoggingService::class,
+                    Service::identifierFor(FileSystemAccessService::class, 'cli'),
+                ]
+            ),
+            new Service(
+                identifier: CleanupImageVariantsExecutor::class,
+                parameters: [
+                    ImageVariantCleanupService::class,
                     IMAGE_PROCESSING_LOCK_FILE,
                     LoggingService::class,
                     Service::identifierFor(FileSystemAccessService::class, 'cli'),

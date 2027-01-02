@@ -68,7 +68,7 @@ class ImageFileCleanupServiceTest extends SimpleTestCase
         $this->fileSystemAccessService->expects(self::never())->method('deleteFile');
         $this->loggingService->expects(self::never())->method('log');
 
-        $this->testee->deleteUnreferencedFiles([$original, $thumb], 'skip', 'failed');
+        self::assertSame(0, $this->testee->deleteUnreferencedFiles([$original, $thumb], 'skip', 'failed'));
     }
 
     public function testDeleteUnreferencedOriginalDeletesWhenNoRowReferencesChecksum(): void
@@ -94,7 +94,7 @@ class ImageFileCleanupServiceTest extends SimpleTestCase
             ->with(self::ORIGINAL_PATH);
         $this->loggingService->expects(self::never())->method('log');
 
-        $this->testee->deleteUnreferencedFiles([$original], 'skip', 'failed');
+        self::assertSame(1, $this->testee->deleteUnreferencedFiles([$original], 'skip', 'failed'));
     }
 
     /** @return iterable<string, array{ImageFileVariant, string, string}> */
@@ -132,7 +132,7 @@ class ImageFileCleanupServiceTest extends SimpleTestCase
             ->with($path);
         $this->loggingService->expects(self::never())->method('log');
 
-        $this->testee->deleteUnreferencedFiles([$reference], 'skip', 'failed');
+        self::assertSame(1, $this->testee->deleteUnreferencedFiles([$reference], 'skip', 'failed'));
     }
 
     public function testDeleteUnreferencedFilesCallsBeforeDeleteOnlyForUnreferencedFiles(): void
@@ -159,7 +159,7 @@ class ImageFileCleanupServiceTest extends SimpleTestCase
             ->with(self::SAMPLE_PATH);
         $this->loggingService->expects(self::never())->method('log');
 
-        $this->testee->deleteUnreferencedFiles(
+        $deleted = $this->testee->deleteUnreferencedFiles(
             [$referenced, $unreferenced],
             'skip',
             'failed',
@@ -168,6 +168,7 @@ class ImageFileCleanupServiceTest extends SimpleTestCase
             },
         );
 
+        self::assertSame(1, $deleted);
         self::assertSame([self::SAMPLE_PATH], $seen);
     }
 
@@ -186,11 +187,12 @@ class ImageFileCleanupServiceTest extends SimpleTestCase
             ->method('log')
             ->with(LogLevel::WARNING, 'Skipped cleanup because an outer transaction is open.');
 
-        $this->testee->deleteUnreferencedFiles(
+        $deleted = $this->testee->deleteUnreferencedFiles(
             [$reference],
             'Skipped cleanup because an outer transaction is open.',
             'failed',
         );
+        self::assertSame(0, $deleted);
     }
 
     public function testDeleteUnreferencedFilesLogsFailedDeletionAndContinues(): void
@@ -226,8 +228,9 @@ class ImageFileCleanupServiceTest extends SimpleTestCase
                 'Could not delete image file ' . self::THUMB_PATH . ': disk failure',
             );
 
-        $this->testee->deleteUnreferencedFiles([$first, $second], 'skip', 'failed');
+        $deleted = $this->testee->deleteUnreferencedFiles([$first, $second], 'skip', 'failed');
 
+        self::assertSame(1, $deleted);
         self::assertSame([self::SAMPLE_PATH], $deletedPaths);
     }
 
@@ -247,7 +250,10 @@ class ImageFileCleanupServiceTest extends SimpleTestCase
             ->method('log')
             ->with(LogLevel::WARNING, 'Could not clean up variants: database is locked');
 
-        $this->testee->deleteUnreferencedFiles([$reference], 'skip', 'Could not clean up variants');
+        self::assertSame(
+            0,
+            $this->testee->deleteUnreferencedFiles([$reference], 'skip', 'Could not clean up variants'),
+        );
     }
 
     public function testDeleteTemporaryFilesDeletesExistingFilesAndLogsFailures(): void

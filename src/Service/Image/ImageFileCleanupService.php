@@ -63,7 +63,7 @@ readonly class ImageFileCleanupService
 
     /**
      * Best-effort removal of files whose references are rechecked inside one
-     * immediate write transaction.
+     * immediate write transaction. Returns the number of files actually unlinked.
      *
      * @param list<ImageFileReference> $files
      * @param (callable(ImageFileReference): void)|null $beforeDelete Runs inside
@@ -74,14 +74,15 @@ readonly class ImageFileCleanupService
         string $outerTransactionLogMessage,
         string $failureLogMessage,
         ?callable $beforeDelete = null,
-    ): void {
+    ): int {
         if ($files === []) {
-            return;
+            return 0;
         }
+        $deletedCount = 0;
         $this->runCleanup(
             $outerTransactionLogMessage,
             $failureLogMessage,
-            function () use ($files, $beforeDelete): void {
+            function () use ($files, $beforeDelete, &$deletedCount): void {
                 foreach ($files as $file) {
                     if ($this->hasReference($file)) {
                         continue;
@@ -89,10 +90,13 @@ readonly class ImageFileCleanupService
                     if ($beforeDelete !== null) {
                         $beforeDelete($file);
                     }
-                    $this->deleteFileIfExists($file->path);
+                    if ($this->deleteFileIfExists($file->path)) {
+                        $deletedCount++;
+                    }
                 }
             },
         );
+        return $deletedCount;
     }
 
     /**

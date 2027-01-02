@@ -146,8 +146,9 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
                 $logEntries[] = [$level, $message];
             });
 
-        $this->testee->cleanupVariants(10);
+        $result = $this->testee->cleanupVariants(10);
 
+        self::assertSame(['candidates' => 4, 'deleted' => 4], $result);
         self::assertSame($expectedDeleted, $deletedPaths);
         self::assertEqualsCanonicalizing(
             [
@@ -204,7 +205,8 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
         $this->fileSystemAccessService->expects(self::never())->method('deleteFile');
         $this->loggingService->expects(self::never())->method('log');
 
-        $this->testee->cleanupVariants(1);
+        $result = $this->testee->cleanupVariants(1);
+        self::assertSame(['candidates' => 1, 'deleted' => 0], $result);
     }
 
     public function testCleanupVariantsSkipsReferencedFinalVariantsWithoutConsumingBatch(): void
@@ -257,8 +259,9 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
                 $logEntries[] = [$level, $message];
             });
 
-        $this->testee->cleanupVariants(1);
+        $result = $this->testee->cleanupVariants(1);
 
+        self::assertSame(['candidates' => 1, 'deleted' => 1], $result);
         self::assertSame([self::THUMB_PATH . '/bb/' . $orphan], $deletedPaths);
         self::assertStringContainsString($orphan, $logEntries[0][1]);
     }
@@ -293,8 +296,9 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
         $this->imageEntityService->expects(self::never())->method('runInTransaction');
         $this->loggingService->expects(self::exactly(2))->method('log');
 
-        $this->testee->cleanupVariants(2);
+        $result = $this->testee->cleanupVariants(2);
 
+        self::assertSame(['candidates' => 2, 'deleted' => 2], $result);
         self::assertSame(
             [
                 self::THUMB_PATH . '/aa/' . $first,
@@ -350,8 +354,9 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
                 $logEntries[] = [$level, $message];
             });
 
-        $this->testee->cleanupVariants(10);
+        $result = $this->testee->cleanupVariants(10);
 
+        self::assertSame(['candidates' => 2, 'deleted' => 1], $result);
         self::assertSame([self::THUMB_PATH . '/aa/' . $orphan], $deletedPaths);
         self::assertSame(LogLevel::WARNING, $logEntries[0][0]);
         self::assertStringContainsString(
@@ -406,8 +411,9 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
                 $logEntries[] = [$level, $message];
             });
 
-        $this->testee->cleanupVariants(10);
+        $result = $this->testee->cleanupVariants(10);
 
+        self::assertSame(['candidates' => 2, 'deleted' => 1], $result);
         self::assertStringContainsString($firstPath, $logEntries[0][1]);
         self::assertStringContainsString('Could not delete image file ' . $firstPath, $logEntries[1][1]);
         self::assertStringContainsString('disk error', $logEntries[1][1]);
@@ -451,8 +457,9 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
                 $logEntries[] = [$level, $message];
             });
 
-        $this->testee->cleanupVariants(10);
+        $result = $this->testee->cleanupVariants(10);
 
+        self::assertSame(['candidates' => 1, 'deleted' => 1], $result);
         self::assertSame([self::SAMPLE_PATH . '/aa/' . $sampleTemp], $deletedPaths);
         self::assertStringContainsString('Could not scan image variants in ' . self::THUMB_PATH, $logEntries[0][1]);
         self::assertStringContainsString('scan failure', $logEntries[0][1]);
@@ -499,8 +506,9 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
                 $logEntries[] = [$level, $message];
             });
 
-        $this->testee->cleanupVariants(10);
+        $result = $this->testee->cleanupVariants(10);
 
+        self::assertSame(['candidates' => 1, 'deleted' => 1], $result);
         self::assertSame([self::THUMB_PATH . '/bb/' . $temp], $deletedPaths);
         self::assertSame(LogLevel::WARNING, $logEntries[0][0]);
         self::assertStringContainsString(
@@ -541,8 +549,9 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
                 $logEntries[] = [$level, $message];
             });
 
-        $this->testee->cleanupVariants(10);
+        $result = $this->testee->cleanupVariants(10);
 
+        self::assertSame(['candidates' => 0, 'deleted' => 0], $result);
         self::assertSame(LogLevel::WARNING, $logEntries[0][0]);
         self::assertStringContainsString(
             'Could not load image variant references for ' . self::THUMB_PATH,
@@ -585,8 +594,9 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
                 $logEntries[] = [$level, $message];
             });
 
-        $this->testee->cleanupVariants(10);
+        $result = $this->testee->cleanupVariants(10);
 
+        self::assertSame(['candidates' => 1, 'deleted' => 1], $result);
         self::assertSame([self::THUMB_PATH . '/aa/' . $temp], $deletedPaths);
         self::assertStringContainsString('Could not load image variant references for ' . self::THUMB_PATH, $logEntries[0][1]);
         self::assertStringContainsString('database unavailable', $logEntries[0][1]);
@@ -623,7 +633,8 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
                 self::stringContains('Skipped variant cleanup of ' . self::THUMB_PATH . '/aa/' . $final),
             );
 
-        $this->testee->cleanupVariants(1);
+        $result = $this->testee->cleanupVariants(1);
+        self::assertSame(['candidates' => 1, 'deleted' => 0], $result);
     }
 
     public function testCleanupVariantsSkipsMissingStoreDirectories(): void
@@ -639,7 +650,8 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
         $this->imageEntityService->expects(self::never())->method('runInTransaction');
         $this->loggingService->expects(self::never())->method('log');
 
-        $this->testee->cleanupVariants(10);
+        $result = $this->testee->cleanupVariants(10);
+        self::assertSame(['candidates' => 0, 'deleted' => 0], $result);
     }
 
     public function testCleanupVariantsDoesNothingForNonPositiveBatchSize(): void
@@ -652,7 +664,7 @@ class ImageVariantCleanupServiceTest extends SimpleTestCase
         $this->imageEntityService->expects(self::never())->method('runInTransaction');
         $this->loggingService->expects(self::never())->method('log');
 
-        $this->testee->cleanupVariants(0);
-        $this->testee->cleanupVariants(-1);
+        self::assertSame(['candidates' => 0, 'deleted' => 0], $this->testee->cleanupVariants(0));
+        self::assertSame(['candidates' => 0, 'deleted' => 0], $this->testee->cleanupVariants(-1));
     }
 }

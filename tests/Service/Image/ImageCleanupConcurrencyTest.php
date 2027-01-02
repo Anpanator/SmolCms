@@ -33,6 +33,7 @@ use SmolCms\Service\Image\ImageResizer;
 use SmolCms\Service\Image\ImageReviewService;
 use SmolCms\Service\Image\ImageStorageService;
 use SmolCms\Service\Image\ImageUploadService;
+use SmolCms\Service\Image\ImageVariantCleanupService;
 use SmolCms\Service\Tag\TagAssociationService;
 use SmolCms\TestUtils\Attributes\Autowire;
 use SmolCms\TestUtils\FileSystemTestUtils;
@@ -63,6 +64,9 @@ class ImageCleanupConcurrencyTest extends FunctionalTestCase
 
     #[Autowire]
     private ImageProcessingService $imageProcessingService;
+
+    #[Autowire]
+    private ImageVariantCleanupService $imageVariantCleanupService;
 
     #[Autowire]
     private ImageEntityService $imageEntityService;
@@ -549,7 +553,7 @@ class ImageCleanupConcurrencyTest extends FunctionalTestCase
         self::assertFileExists($originalPath, 'A row committed after cleanup writes the original again.');
     }
 
-    public function testWorkerOrphanVariantCleanupReferenceCheckAndUnlinkHoldWriteLock(): void
+    public function testVariantCleanupReferenceCheckAndUnlinkHoldWriteLock(): void
     {
         $thumbFilename = ImageTestUtils::storedFileName('orphan-variant');
         $thumbPath = ImageTestUtils::imageFilePath(IMAGE_THUMB_DIR, $thumbFilename);
@@ -598,7 +602,8 @@ class ImageCleanupConcurrencyTest extends FunctionalTestCase
             }
         });
 
-        self::assertSame(0, $this->imageProcessingService->processBatch(1));
+        $result = $this->imageVariantCleanupService->cleanupVariants(1);
+        self::assertSame(['candidates' => 1, 'deleted' => 1], $result);
         self::assertTrue($checked, 'The variant reference check must run inside a transaction.');
         self::assertTrue($checkBlocked, 'The variant reference check must hold the write lock.');
         self::assertTrue($unlinkStarted, 'The orphaned variant must be unlinked.');
@@ -606,7 +611,7 @@ class ImageCleanupConcurrencyTest extends FunctionalTestCase
         self::assertFileDoesNotExist($thumbPath);
     }
 
-    public function testWorkerOrphanVariantCleanupSkipsWhileOuterTransactionOpen(): void
+    public function testVariantCleanupSkipsWhileOuterTransactionOpen(): void
     {
         $thumbFilename = ImageTestUtils::storedFileName('outer-transaction-variant');
         $thumbPath = ImageTestUtils::imageFilePath(IMAGE_THUMB_DIR, $thumbFilename);
@@ -614,7 +619,8 @@ class ImageCleanupConcurrencyTest extends FunctionalTestCase
 
         $this->pdo->beginTransaction();
         try {
-            self::assertSame(0, $this->imageProcessingService->processBatch(1));
+            $nestedResult = $this->imageVariantCleanupService->cleanupVariants(1);
+            self::assertSame(['candidates' => 1, 'deleted' => 0], $nestedResult);
             self::assertFileExists(
                 $thumbPath,
                 'Variant cleanup must not unlink before the outer transaction commits.',
@@ -626,8 +632,28 @@ class ImageCleanupConcurrencyTest extends FunctionalTestCase
         }
 
         self::assertFileExists($thumbPath);
+        $result = $this->imageVariantCleanupService->cleanupVariants(1);
+        self::assertSame(['candidates' => 1, 'deleted' => 1], $result);
+        self::assertFileDoesNotExist($thumbPath, 'A later non-nested cleanup run removes the orphaned variant.');
+    }
+
+    public function testWorkerProcessBatchDoesNotCleanVariantFiles(): void
+    {
+        $finalFilename = ImageTestUtils::storedFileName('worker-untouched-final');
+        $finalPath = ImageTestUtils::imageFilePath(IMAGE_THUMB_DIR, $finalFilename);
+        ImageTestUtils::writeImageFile(IMAGE_THUMB_DIR, $finalFilename);
+        $tempStoredFilename = ImageTestUtils::storedFileName('worker-untouched-temp', 'avif');
+        $tempPath = IMAGE_THUMB_DIR . '/' . substr($tempStoredFilename, 0, 2) . '/'
+            . $tempStoredFilename . '.tmp-token';
+        if (!is_dir(dirname($tempPath))) {
+            mkdir(dirname($tempPath), 0777, true);
+        }
+        file_put_contents($tempPath, 'temporary variant bytes');
+
         self::assertSame(0, $this->imageProcessingService->processBatch(1));
-        self::assertFileDoesNotExist($thumbPath, 'A later non-nested pass cleans the orphaned variant.');
+
+        self::assertFileExists($finalPath, 'Worker passes must not scan or clean variant stores.');
+        self::assertFileExists($tempPath, 'Worker passes must leave stale temporary variants untouched.');
     }
 
     public function testWorkerProcessedCleanupUnlinkHoldsWriteLockAgainstSameChecksumRow(): void

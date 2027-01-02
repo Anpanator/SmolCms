@@ -26,9 +26,9 @@ use Throwable;
  * lock order is process lock -> DB write lock. A failure on one original is logged,
  * its retry metadata is updated, and the rest of the batch is still processed.
  * Quarantined rows are excluded from later candidate batches. Every pass first runs bounded
- * cleanup batches for completed and orphaned originals and for orphaned variant
- * files, even while candidates are pending or fail, so cleanup never starves
- * behind a busy or broken queue.
+ * cleanup batches for completed and orphaned originals, even while candidates are pending or fail,
+ * so cleanup never starves behind a busy or broken queue. Variant file cleanup is not part of this
+ * pass; it runs only through the explicit cleanup command.
  */
 class ImageProcessingService
 {
@@ -39,7 +39,6 @@ class ImageProcessingService
         private ImageVariantGenerator $variantGenerator,
         private ImageVariantCommitter $variantCommitter,
         private ImageOriginalCleanupService $originalCleanupService,
-        private ImageVariantCleanupService $variantCleanupService,
         private ImageProcessingPolicy $processingPolicy,
         private LoggingService $loggingService,
     ) {
@@ -57,7 +56,6 @@ class ImageProcessingService
         }
 
         $this->originalCleanupService->cleanupOriginals($batchSize);
-        $this->variantCleanupService->cleanupVariants($batchSize);
 
         $candidates = $this->candidateFinder->findOriginalCandidates($batchSize);
         $processed = 0;

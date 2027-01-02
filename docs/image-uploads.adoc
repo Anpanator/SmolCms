@@ -55,11 +55,16 @@ look for `Failed to process original` in the error log and inspect
 moderator delete queue, a controlled metadata reset, or offline SQLite cleanup;
 take a backup first.
 
-Worker passes also clean bounded batches of stale `.tmp-*` files, unreferenced
-final variants, completed rows' originals, and originals without matching
-records. Variant files referenced by any row (including queued rows) are kept.
-Originals are removed once processing completes and retained only for queued or
-unprocessed rows.
+Worker passes and `--process-images` clean bounded batches of completed rows'
+originals and originals without matching records; they do not scan variant
+stores. Stale `.tmp-*` files and unreferenced final variants are removed only by
+the explicit `--cleanup-image-variants [batch-size]` command (default 100).
+Variant files referenced by any row (including queued rows) are kept. The
+command uses the same processing lock as the worker and exits without changes
+while a worker or batch processor holds it, so run it when no worker or batch
+processor is active (for example with a stopped worker or container); rerunning
+is safe. Originals are removed once processing
+completes and retained only for queued or unprocessed rows.
 
 === Ratings
 

@@ -23,7 +23,7 @@ the guarded application defaults below.
 | `JSON_REQUEST_MAX_BYTES` | JSON request body limit; 64 KiB.
 | `IMAGE_UPLOAD_MAX_TOTAL_BYTES` | Per-request upload budget; 100 MiB.
 | `IMAGE_STORAGE_DIR`, `IMAGE_THUMB_DIR`, `IMAGE_SAMPLE_DIR`, `IMAGE_DOWNLOAD_DIR` | Image storage and variant directories.
-| `IMAGE_PROCESSING_LOCK_FILE` | Worker advisory lock path.
+| `IMAGE_PROCESSING_LOCK_FILE` | Shared image processing and variant cleanup advisory lock path.
 | `INFO_LOG_FILE_PATH`, `ERROR_LOG_FILE_PATH` | Log files under `private/logs/`.
 | `MIGRATION_DIR` | Migration directory; `private/sql`.
 |===

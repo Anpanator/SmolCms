@@ -427,7 +427,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
         self::assertNull($this->imageEntityService->findOneById($second->getId()));
     }
 
-    public function testProcessBatch_deletesOrphanedVariantsAndKeepsReferencedOnes(): void
+    public function testProcessBatch_leavesVariantFilesUntouchedWhileCleaningOriginals(): void
     {
         $wizard = $this->createUserFixture('img-proc-' . bin2hex(random_bytes(8)), 'Image Processing Test User', AccessLevel::WIZARD);
         $referencedThumbFilename = ImagePathLayout::fileName(hash('sha256', 'referenced-thumb'), 'avif');
@@ -441,7 +441,7 @@ class ImageProcessingServiceTest extends FunctionalTestCase
             'sample',
             ImagePathLayout::relativePathForFileName($referencedSampleFilename),
         );
-        self::createVariantFile(
+        $referencedDownloadPath = self::createVariantFile(
             'download',
             ImagePathLayout::relativePathForFileName($referencedDownloadFilename),
         );
@@ -511,28 +511,37 @@ class ImageProcessingServiceTest extends FunctionalTestCase
             ),
         ];
         $unrelatedPath = self::createVariantFile('thumb', 'aa/unrelated.txt');
+        $orphanOriginalContent = self::encodeImage(self::createTestImage(24, 16), ImageType::PNG);
+        $orphanOriginalChecksum = hash('sha256', $orphanOriginalContent);
+        $orphanOriginalName = ImagePathLayout::fileName($orphanOriginalChecksum, 'png');
+        $orphanOriginalPath = $this->originalStorage->getStoragePath() . '/' . $orphanOriginalName;
+        $this->originalStorage->storeBytes(
+            $orphanOriginalContent,
+            ImagePathLayout::originalRelativePath($orphanOriginalChecksum, 'png'),
+        );
         $logBefore = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logBefore);
 
         self::assertSame(0, $this->testee->processBatch(20));
 
-        foreach ([...$staleTempPaths, ...$orphanFinalPaths] as $orphanedPath) {
-            self::assertFileDoesNotExist($orphanedPath);
+        foreach ([...$staleTempPaths, ...$orphanFinalPaths] as $variantPath) {
+            self::assertFileExists($variantPath, 'Processing passes must not clean variant files.');
         }
         self::assertFileExists($referencedThumbPath);
         self::assertFileExists($referencedSamplePath);
+        self::assertFileExists($referencedDownloadPath);
         self::assertFileExists($queuedSamplePath, 'Queued images keep their variant files for restore.');
         self::assertFileExists($unrelatedPath);
+        self::assertFileDoesNotExist($orphanOriginalPath, 'Original cleanup must still run during processing passes.');
         $logAfter = file_get_contents(TestLogFiles::getErrorLogFilePath());
         self::assertIsString($logAfter);
         $newLogEntries = $logAfter
             |> substr(?, strlen($logBefore));
         self::assertStringContainsString('[WARNING]', $newLogEntries);
-        self::assertStringContainsString('Stale temporary image variant', $newLogEntries);
-        self::assertStringContainsString('has no matching database image', $newLogEntries);
-        foreach ([...$staleTempPaths, ...$orphanFinalPaths] as $orphanedPath) {
-            self::assertStringContainsString($orphanedPath, $newLogEntries);
-        }
+        self::assertStringContainsString('no matching database image', $newLogEntries);
+        self::assertStringContainsString($orphanOriginalName, $newLogEntries);
+        self::assertStringNotContainsString('Stale temporary image variant', $newLogEntries);
+        self::assertStringNotContainsString('deleting the orphaned variant', $newLogEntries);
     }
 
     private static function createVariantFile(string $store, string $relativePath): string

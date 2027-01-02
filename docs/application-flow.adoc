@@ -23,5 +23,7 @@ configured service and controller graph for build and test checks.
 
 Image variants are generated asynchronously by `--worker`, or in batches with
 `--process-images`. The continuous worker also runs audit log cleanup on
-startup and hourly. See <<_image_uploads>>, <<_global_settings>>, and
+startup and hourly. Variant file cleanup is an explicit CLI command
+(`--cleanup-image-variants`) and is not part of continuous worker passes. See
+<<_image_uploads>>, <<_global_settings>>, and
 <<_error_handling_and_responses>>.

@@ -48,10 +48,13 @@ confirmation prompts; `--reset` and `--no-import-tags` modify `--init-db`.
 | Delete audit log entries strictly older than the effective retention setting in bounded batches and report the deleted count. Run from the worker automatically or invoke manually; it never prompts and is safe to rerun.
 
 | `--worker [batch-size]`
-| Run the image worker continuously with one database connection and the shared processing lock. It also runs audit log cleanup immediately on startup and then hourly. Failed rows use bounded retries and quarantine after three attempts.
+| Run the image worker continuously with one database connection and the shared processing lock. It also runs audit log cleanup immediately on startup and then hourly. Image batches clean originals only and do not scan variant stores. Failed rows use bounded retries and quarantine after three attempts.
 
 | `--process-images [batch-size]`
-| Process one image batch (default 100) and exit.
+| Process one image batch (default 100) and exit; cleans originals only and does not scan variant stores.
+
+| `--cleanup-image-variants [batch-size]`
+| Delete stale `.tmp-*` and unreferenced final variant files across all three variant stores in bounded batches (default 100), keeping every variant referenced by an image row (including queued rows). Uses the shared image processing lock and exits without output or changes while a worker or batch processor holds it, so run it when no worker or batch processor is active (for example with the worker stopped or in a one-off maintenance run). It never prompts, reports the deleted and candidate counts, and is safe to rerun.
 |===
 
 Optional `[batch-size]` values and other positive-integer arguments must be
